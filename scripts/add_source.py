@@ -98,6 +98,7 @@ def has_text(text):
     return len(re.sub(r"\s", "", text or "")) >= 40
 
 
+SEARCH_NOTE = "текст из поисковой выдачи"  # эту пометку читают gates.py и сдача
 MIN_PAGE_LETTERS = 100  # меньше букв на странице — это картинка, скан или подписи диаграммы, а не прочитанный текст
 PDF_GAPS = []           # (страницы без текста, всего страниц) последнего прочитанного PDF
 
@@ -373,6 +374,9 @@ def main():
     p.add_argument("--status", default="unknown", choices=sorted(STATUSES), help="для документов: final, draft, outdated, unknown")
     p.add_argument("--note", default="", help="коротко: что не так с источником (заказчик, нет методологии, инструкция для ИИ…)")
     p.add_argument("--fetch", action="store_true", help="для веба: скачать страницу самим скриптом")
+    p.add_argument("--origin", default="", choices=("", "page", "search"),
+                   help="для веба без --fetch: откуда переданный текст — page (скачанная страница целиком) или search "
+                        "(из поисковой выдачи: такой источник всегда фрагмент)")
     p.add_argument("--file", default="", help="взять текст из файла; по умолчанию для веба — stdin, для контекста — сам --location")
     a = p.parse_args()
 
@@ -405,6 +409,13 @@ def main():
         text = read_local(src_file)
     else:
         text = sys.stdin.read()
+
+    if a.kind == "web" and not a.fetch and text.strip() and a.read != "not-read":
+        if not a.origin:
+            fail("текст веб-страницы передан не скриптом: назови, откуда он — --origin page или --origin search")
+        if a.origin == "search":
+            a.read = "snippet"
+            a.note = "%s; %s" % (SEARCH_NOTE, a.note) if a.note else SEARCH_NOTE
 
     if not text.strip():
         # пустой текст = не прочитано, а не «на странице ничего нет» (web-protocol.md, 2а)

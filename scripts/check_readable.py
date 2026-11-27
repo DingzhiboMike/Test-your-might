@@ -90,6 +90,7 @@ def handoff_limit(task):
 
 
 def human_part(f, text):
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)  # невидимые метки (номера неснятых замечаний) человек не читает
     if f != HANDOFF:
         return text
     m = re.search(r"^#+\s*Служебное", text, re.M)

@@ -36,11 +36,11 @@ svg{position:absolute;left:0;top:0}
 <!-- top -->
 <div class="b" style="left:20px;top:26px;width:128px;height:58px"><div class="h">Человек</div><div class="s">заказчик</div></div>
 <div class="lab" style="left:154px;top:36px">запрос</div>
-<div class="b t" style="left:200px;top:14px;width:350px;height:96px"><div class="h">Диспетчер</div><div class="s">1) карта документов — скриптами, без модели до «да»</div><div class="s">2) короткое ТЗ: КАК ПОНЯЛ · TO-BE · ПЛАН · ЦЕНА</div><div class="s">ниже GAP и остальное · вопросы: 0–3 и 2 постоянных</div></div>
+<div class="b t" style="left:200px;top:14px;width:350px;height:96px"><div class="h">Диспетчер</div><div class="s">1) карта документов — скриптами, без модели до «да»</div><div class="s">2) короткое ТЗ: КАК ПОНЯЛ · TO-BE · ПЛАН · GAP · ЦЕНА</div><div class="s">ниже служебное · вопросы: 0–3 и 2 постоянных</div></div>
 <div class="b o" style="left:200px;top:128px;width:350px;height:42px"><div class="h" style="font-size:11.5px">Единственная пауза</div><div class="s">ответы и «да» одним сообщением</div></div>
 <div class="olab" style="left:22px;top:160px">ответы / правки / «да»</div>
 <div class="lab" style="left:384px;top:174px">СОГЛАСОВАНО</div>
-<div class="b t" style="left:200px;top:192px;width:350px;height:80px"><div class="h">Оркестратор</div><div class="s">route.py: доска и ворота · следующий шаг по их ответу</div><div class="s">потолок вызовов · проверки после шага</div><div class="s">узкая задача — по решению один проход light-run</div></div>
+<div class="b t" style="left:200px;top:192px;width:350px;height:80px"><div class="h">Оркестратор</div><div class="s">route.py: доска · финальная проверка в два круга</div><div class="s">потолок вызовов · проверки после шага</div><div class="s">узкая задача — по решению один проход light-run</div></div>
 <div class="lab" style="left:384px;top:278px">зовёт по одному</div>
 
 <!-- right column -->
@@ -50,7 +50,7 @@ svg{position:absolute;left:0;top:0}
 <div class="lab" style="left:555px;top:224px">пишет</div>
 <div class="b r" style="left:592px;top:204px;width:340px;height:100px"><div class="h">tasks/‹задача›/</div><div class="s">00-tz · log · state.json · trace · map/ · 00d-map · 00m-model<br>00k · 00a-audit · 01-review · src-* · 02-hypotheses · 02c<br>02f-forecast · 02g-ideas · 02e-position · 02e-trace<br>03-backlog / 03-plan · 03b · 03c · 06-* · 07a–07d<br>audit · 08-handoff · 08-sources · 08-service · checks/</div></div>
 
-<div class="b r" style="left:592px;top:314px;width:340px;height:180px"><div class="h">scripts/ и хуки</div><div class="s">route.py и gates — шаг, ворота, периметр, готовность<br>хуки: права ролей, проверка шага до сдачи, трасса расхода<br>реестры источников и чисел · сверка цитат — скрипт<br>cost_estimate — ЦЕНА · check_effort — «мало данных»<br>check_forecast · check_ideas · check_rehearsal · check_carry<br>audit_sample — три места на итоговый документ<br>roles → .claude/agents/ · rules · check_size<br>check_publish — локально, перед отправкой<br>map_docs · map_summary · check_map · build_model<br>injection — карантин · handoff_service · eval_score</div></div>
+<div class="b r" style="left:592px;top:314px;width:340px;height:180px"><div class="h">scripts/ и хуки</div><div class="s">route.py и gates — шаг, проверки, периметр, готовность<br>хуки: права ролей, проверка шага до сдачи, трасса расхода<br>реестры источников и чисел · сверка цитат — скрипт<br>cost_estimate — ЦЕНА · check_effort — «мало данных»<br>check_forecast · check_ideas · check_rehearsal · check_carry<br>audit_sample — три места на итоговый документ<br>roles → .claude/agents/ · rules · check_size<br>check_publish — локально, перед отправкой<br>map_docs · map_summary · check_map · build_model<br>injection — карантин · handoff_service · eval_score</div></div>
 <div class="b r" style="left:592px;top:504px;width:340px;height:86px"><div class="h">Полигон и evals</div><div class="s">polygon.py: отчёты, транскрипты, строки документов —<br>с ключом ответов, без нейросети<br>evals/: кейсы с известным выводом, счёт eval_score</div></div>
 <div class="b r" style="left:592px;top:600px;width:340px;height:60px"><div class="h">system-notes</div><div class="s">.md — журнал правок системы, в git, без данных задач<br>.local.md — замечания из сдач, только у тебя</div></div>
 <div class="b r" style="left:592px;top:670px;width:340px;height:62px"><div class="h">Веб</div><div class="s">за и против, запрос на опровержение, метки уверенности<br>закрытые слова — стоп до запроса · инъекции — в карантин</div></div>

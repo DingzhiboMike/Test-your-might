@@ -4,13 +4,13 @@
   python3 scripts/route.py init   tasks/<папка>                        # перед первым шагом: state.json из ТЗ
   python3 scripts/route.py start  tasks/<папка> <роль> <артефакт> [--allow <маска> …]   # перед вызовом
   python3 scripts/route.py done   tasks/<папка> [<номер шага>]          # после вызова: периметр, проверки, расход
-  python3 scripts/route.py next   tasks/<папка>                         # доска, ждущие ответа ворота и остаток до потолка
+  python3 scripts/route.py next   tasks/<папка>                         # доска, состояние финальной проверки и остаток до потолка
   python3 scripts/route.py ready  tasks/<папка>                         # готовность: артефакты и проверки типа
   python3 scripts/route.py status tasks/<папка>                         # продолжение после обрыва
-  python3 scripts/route.py start  tasks/<папка> <роль> <артефакт> --fills "<составляющая>" --expects "<пункт>" [--expects "<пункт>" …]
-                                  [--fills "<ещё составляющая>" --expects "<пункт>" …] [--gap "…"]
-  python3 scripts/route.py gate   tasks/<папка> <номер шага> дал --fragment "<на пункт 1>" [--fragment "<на пункт 2>" …] [--for "<составляющая>"]
-  python3 scripts/route.py gate   tasks/<папка> <номер шага> частично|"не дал" --note "…" [--for "<составляющая>"]
+  python3 scripts/route.py start  tasks/<папка> <роль> <артефакт> --fills "<составляющая>" --expects "<чего ждём>"
+                                  [--fills "<ещё составляющая>" --expects "<чего ждём>" …]
+  python3 scripts/route.py review tasks/<папка> <проверяемый документ>   # финальная проверка: имя файла задаёт скрипт, не больше двух
+  python3 scripts/route.py fix    tasks/<папка> "<что исправлено>"       # правка оркестратора по проверке: запись без вызова
   python3 scripts/route.py retry  tasks/<папка>                         # перезапрос: заново открыть последний шаг с ошибками (та же роль и артефакт)
   python3 scripts/route.py waive  tasks/<папка> <номер шага> <причина>   # принять упавший шаг с оговоркой (причина видна в готовности)
   python3 scripts/route.py recheck tasks/<папка> <номер шага> <что поправлено>   # перепроверить упавший шаг после правки
@@ -26,7 +26,7 @@ state.json пишет только этот скрипт. Шаг — роль, �
 Пока шаг идёт, хук записи пускает подагента только в артефакт и маски этого шага; хук остановки подагента
 прогоняет check_step и один раз возвращает исполнителю ошибки, чтобы он исправил артефакт сам (не для пачек).
 
-Обязательного списка шагов нет: задачу ведут доска и ворота (scripts/gates.py): --fills и --expects у start, ответ ворот командой gate. Решения, какой источник звать, остаются
+Обязательного списка шагов нет: задачу ведут доска и финальная проверка (scripts/gates.py): --fills и --expects у start, route.py review и fix. Решения, какой источник звать, остаются
 за оркестратором: скрипт проверяет только допустимость и полноту. Код возврата 1 — ошибки.
 """
 import csv
@@ -35,6 +35,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -50,7 +51,7 @@ SERVICE = ("log.md", "state.json", "state.json.tmp", "trace.jsonl", "trace.jsonl
            "trace-main.json.tmp", "sources.csv", "numbers.csv", "sources/*", "sources/*/*", "checks/*", "map/*",
            "00m-model.md", "00m-model.json", "00i-impact.md", "00d-map.md")
 
-# Обязательного списка шагов нет: следующий шаг выбирается по доске и ответу ворот (scripts/gates.py).
+# Обязательного списка шагов нет: следующий шаг выбирается по доске (scripts/gates.py).
 # Проверки готовности включаются по тому, что появилось в папке задачи: (скрипт, аргументы, артефакты; пусто — всегда)
 READY_BY_ARTIFACT = [
     ("check_path.py", [], ("01-review.md",)),
@@ -195,9 +196,10 @@ def cmd_retry(task):
         return 1
     last = failed[-1]
     # то же место и то же ожидание: перезапрос не новый шаг по смыслу
+    if last["artifact"] in gates.FINALS:
+        return cmd_review(task, gates.final_target(task) or last.get("target", ""))
     return cmd_start(task, last["role"], last["artifact"], last.get("allow", []),
-                     [(x["fills"], x["expects"]) for x in gates.parts(last)],
-                     last.get("gap") or "перезапрос того же шага после ошибок проверок")
+                     [(x["fills"], x["expects"]) for x in gates.parts(last)])
 
 
 def cmd_waive(task, n, reason):
@@ -233,7 +235,7 @@ def cmd_recheck(task, n, what):
     if step is None or step.get("status") != "failed" or superseded(st, step):
         print("Шага %d с ошибками нет (или он уже снят перезапросом / waive)." % n)
         return 1
-    if step["artifact"] == gates.FINAL:
+    if step["artifact"] in gates.FINALS:
         print("Проверку выводов не автором оркестратор не правит и не перепроверяет — только route.py retry.")
         return 1
     if step.get("errors"):
@@ -262,31 +264,113 @@ def cmd_recheck(task, n, what):
     return 0
 
 
-def cmd_start(task, role, artifact, allow, asked=None, gap=None):
+def in_task(task, path):
+    """Путь артефакта внутри папки задачи: (имя относительно неё, ошибка). Исполнителю разрешают писать именно его,
+    а периметр сверяет имя внутри папки — полный путь, принятый как есть, не дал бы записать файл."""
+    p = path.replace(os.sep, "/")
+    own = os.path.basename(os.path.abspath(task))
+    folder = re.search(r"(?:^|/)tasks/([^/]+)/", p)
+    if folder:
+        if folder.group(1) != own:
+            return None, "«%s» — папка другой задачи: артефакт и маски шага лежат в tasks/%s" % (path, own)
+        p = p[folder.end():]
+    elif os.path.isabs(p):
+        p = os.path.relpath(p, os.path.abspath(task)).replace(os.sep, "/")
+    while p.startswith("./"):
+        p = p[2:]
+    if not p or p == ".." or p.startswith(("../", "/")) or "/../" in p:
+        return None, "«%s» — не файл внутри папки задачи: передай имя относительно неё" % path
+    return p, ""
+
+
+def cmd_review(task, target):
+    """Финальная проверка не автором: первая или узкая повторная. Имя файла, а значит и число кругов, задаёт скрипт."""
     st = load(task)
     if st is None:
         print("Нет state.json: сначала python3 scripts/route.py init %s" % task)
         return 1
+    if running(st):
+        print("Шаг %d ещё идёт: сначала route.py done." % running(st)[0]["n"])
+        return 1
+    name, problem = gates.next_review(st)
+    if problem:
+        print("Проверка не начата: " + problem)
+        return 1
+    if name == gates.FINAL:
+        rel, problem = in_task(task, target or "")
+        if problem or not os.path.exists(os.path.join(task, rel or "")):
+            print("Проверка не начата: " + (problem or "документа %s в папке задачи нет" % target))
+            return 1
+    else:
+        rel = gates.final_target(task)
+    os.makedirs(os.path.join(task, "checks"), exist_ok=True)
+    if name == gates.FINAL:
+        shutil.copyfile(os.path.join(task, rel), os.path.join(task, gates.CHECKED_COPY))
+    else:  # пишется до снимка папки: это вход проверяющего, а не изменение его шага
+        with open(os.path.join(task, gates.RECHECK_LIST), "w", encoding="utf-8") as f:
+            f.write(gates.recheck_list(task))
+    n = len(st["steps"]) + 1
+    st["steps"].append({"n": n, "role": gates.REVIEWER, "artifact": name, "allow": [], "status": "running",
+                        "started": round(time.time()), "before": snapshot(task), "target": rel,
+                        "parts": [{"fills": "проверка", "expects": ["проверка не автором документа " + rel]}]})
+    save(task, st)
+    print("Шаг %d: %s → %s (документ %s); --since %d" % (n, gates.REVIEWER, name, rel, st["steps"][-1]["started"]))
+    if name == gates.FINAL:
+        names = gates.components(read(os.path.join(task, "00-tz.md")))
+        print("Проверяющему: режим «перед сдачей»; по каждой части строка ЧАСТЬ: %s. Дай ему «КОГДА ЗАПОЛНЕНО» из разбора."
+              % "; ".join(names))
+    else:
+        print("Проверяющему: режим «повторная», вход — %s, а не весь документ." % gates.RECHECK_LIST)
+    return 0
+
+
+def cmd_fix(task, what):
+    """Правка оркестратора по проверке: записывается, чтобы было видно, что после проверки менялось. Вызова не стоит."""
+    st = load(task)
+    if st is None or 1 not in gates.done_reviews(st):
+        print("Исправление записывают после удавшейся финальной проверки (route.py review).")
+        return 1
+    if len(what.strip()) < 15:
+        print("Опиши правку (не короче 15 знаков): что поправлено.")
+        return 2
+    target = gates.final_target(task)
+    n = len(st["steps"]) + 1
+    st["steps"].append({"n": n, "role": "orchestrator", "artifact": target, "allow": [], "status": "done",
+                        "started": round(time.time()), "finished": round(time.time()), "fix": what.strip(),
+                        "target_hash": gates.digest(os.path.join(task, target)),
+                        "parts": [{"fills": "исправление", "expects": [what.strip()]}]})
+    save(task, st)
+    print("Шаг %d: исправление %s записано. Дальше route.py review (если вторая проверка ещё не шла) или сдача с разделом "
+          "«Не закрыто»." % (n, target))
+    return 0
+
+
+def cmd_start(task, role, artifact, allow, asked=None):
+    st = load(task)
+    if st is None:
+        print("Нет state.json: сначала python3 scripts/route.py init %s" % task)
+        return 1
+    resolved = [in_task(task, x) for x in [artifact] + list(allow)]
+    problem = next((e for _, e in resolved if e), "")
+    if problem:
+        print("Шаг не начат: " + problem)
+        return 1
+    artifact, allow = resolved[0][0], [x for x, _ in resolved[1:]]
+    if artifact in gates.FINALS or artifact.startswith("review-final"):
+        print("Шаг не начат: финальную проверку запускают только route.py review — имена её файлов задаёт скрипт.")
+        return 1
     names = gates.components(read(os.path.join(task, "00-tz.md")))
     parts = None
     if names:
-        parts, problem = gates.check_start(st, names, asked, gap)
+        parts, problem = gates.check_start(task, st, names, artifact, asked)
         if problem:
             print("Шаг не начат: " + problem)
             return 1
     n = len(st["steps"]) + 1
-    if artifact == gates.FINAL and names:
-        # пишется до снимка папки: список — вход проверяющего, а не изменение его шага
-        os.makedirs(os.path.join(task, "checks"), exist_ok=True)
-        with open(os.path.join(task, gates.GATES_LIST), "w", encoding="utf-8") as f:
-            f.write(gates.gates_list(st, names))
-        print("Проверяющему отдай и %s — по каждому «дал» нужна его оценка" % gates.GATES_LIST)
     step = {"n": n, "role": role, "artifact": artifact, "allow": allow, "status": "running",
             "started": round(time.time()), "before": snapshot(task)}
     if parts:
         step["parts"] = parts
-        if gap:
-            step["gap"] = gap.strip()
     st["steps"].append(step)
     save(task, st)
     print("Шаг %d: %s → %s%s; --since %d" % (n, role, artifact, " (+ %s)" % ", ".join(allow) if allow else "",
@@ -323,26 +407,25 @@ def cmd_done(task, n=None):
                         "--since", str(step["started"]), "--allow", "*"],  # периметр уже сверен по хэшам
                        capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith(("Проверки:", "Расход:"))]
-    unrated = []
-    if step["artifact"] == gates.FINAL and produced:
-        names = gates.components(read(os.path.join(task, "00-tz.md")))
-        unrated = gates.unrated(task, st, names, step["n"])
-        errors += unrated
+    form = []
+    if step["artifact"] in gates.FINALS and produced:
+        form = gates.review_form(task, step["artifact"], gates.components(read(os.path.join(task, "00-tz.md"))))
+        errors += form
     step.update(status="failed" if errors or r.returncode else "done", finished=round(time.time()),
                 changed=changed, checks=lines[0] if lines else "", errors=errors)
     if by_orch:
         step["orchestrator_writes"] = by_orch
-    if step["artifact"] == gates.FINAL:
-        step["review_hash"] = gates.digest(os.path.join(task, gates.FINAL))
-    # отпечаток итогового файла на момент проверки выводов и после исправления по ней
-    if step["artifact"] == gates.FINAL or [x["fills"] for x in gates.parts(step)] == ["исправление"]:
+    if step["artifact"] in gates.FINALS:
+        step["review_hash"] = gates.file_hash(os.path.join(task, step["artifact"]))
+    # отпечаток проверяемого документа: на проверке и после каждого исправления по ней
+    if step["artifact"] in gates.FINALS or [x["fills"] for x in gates.parts(step)] == ["исправление"]:
         target = gates.final_target(task)
         if target:
             step["target_hash"] = gates.digest(os.path.join(task, target))
     save(task, st)
     print("Шаг %d — %s: %s" % (step["n"], step["role"], "ок" if step["status"] == "done" else "ОШИБКИ"))
     for e in errors:
-        print(("Оценка ворот: " if e in unrated else "Периметр: ") + e)
+        print(("Форма проверки: " if e in form else "Периметр: ") + e)
     if by_orch:
         print("Периметр: во время шага файлы правил оркестратор (не нарушение): " + ", ".join(by_orch))
     for l in lines:
@@ -362,29 +445,6 @@ def superseded(st, s):
 
 def done_artifacts(st):
     return {s["artifact"] for s in st.get("steps", []) if s.get("status") == "done"}
-
-
-def cmd_gate(task, n, answer, fragments, note, only=None):
-    st = load(task)
-    step = next((x for x in (st or {}).get("steps", []) if x["n"] == n), None)
-    if step is None or step.get("status") == "running":
-        print("Ворота: шага %d нет или он ещё идёт (сначала route.py done)." % n)
-        return 1
-    if not gates.parts(step):
-        print("Ворота: у шага %d нет ожидания — задача без доски или шаг начат без --fills." % n)
-        return 1
-    k, problem = gates.check_gate(task, step, answer, fragments, note, only)
-    if problem:
-        print("Ворота: " + problem)
-        return 1
-    step["parts"] = gates.parts(step)  # шаг прежней записи получает части при первом ответе
-    step["parts"][k]["gate"] = {"answer": answer, "fragments": [f.strip() for f in fragments or []],
-                                "note": (note or "").strip(), "at": time.time()}
-    save(task, st)
-    print("Ворота шага %d, «%s»: %s." % (n, step["parts"][k]["fills"], answer))
-    for line in gates.summary(task, st, read(os.path.join(task, "00-tz.md"))):
-        print(line)
-    return 0
 
 
 def cmd_next(task):
@@ -436,7 +496,11 @@ def cmd_ready(task):
     for e in errors:
         print("Готовность: " + e)
     if not errors:
-        print("Готовность: правила на выходе и проверки без ошибок.")
+        notes = gates.draft_notes(task, st, tz)
+        if notes:
+            print("Готовность: сдавать можно ЧЕРНОВИКОМ — " + "; ".join(notes))
+        else:
+            print("Готовность: правила на выходе и проверки без ошибок.")
     print("Содержательные пункты чек-листа (например, «у каждой гипотезы есть опровергающее наблюдение») сверяет "
           "оркестратор по реестру.")
     return 1 if errors else 0
@@ -456,10 +520,6 @@ def cmd_status(task):
 
 def opt(args, name):
     return next((args[i + 1] for i, x in enumerate(args) if x == name and i + 1 < len(args)), None)
-
-
-def opts(args, name):
-    return [args[i + 1] for i, x in enumerate(args) if x == name and i + 1 < len(args)]
 
 
 def asked_parts(args):
@@ -488,12 +548,11 @@ def main():
             sys.stderr.write(__doc__)
             return 2
         allow = [a[i + 1] for i, x in enumerate(a) if x == "--allow" and i + 1 < len(a)]
-        return cmd_start(task, a[2], a[3], allow, asked_parts(a), opt(a, "--gap"))
-    if cmd == "gate":
-        if len(a) < 4 or not a[2].isdigit():
-            sys.stderr.write(__doc__)
-            return 2
-        return cmd_gate(task, int(a[2]), a[3], opts(a, "--fragment"), opt(a, "--note"), opt(a, "--for"))
+        return cmd_start(task, a[2], a[3], allow, asked_parts(a))
+    if cmd == "review":
+        return cmd_review(task, a[2] if len(a) > 2 else "")
+    if cmd == "fix":
+        return cmd_fix(task, " ".join(a[2:]))
     if cmd == "done":
         return cmd_done(task, int(a[2]) if len(a) > 2 else None)
     if cmd == "next":

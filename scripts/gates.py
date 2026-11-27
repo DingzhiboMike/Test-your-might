@@ -1,37 +1,40 @@
 #!/usr/bin/env python3
-"""Доска и ворота: следующий шаг выбирается по тому, что дал прошлый. Обязательного списка шагов нет.
+"""Доска и финальная проверка. Обязательного списка шагов нет.
 
 Доска — составляющие TO-BE из ТЗ (строки «— <составляющая>: что значит»). Без таких строк задача не заводится
-(route.py init). Скрипт проверяет форму, а не смысл:
-- до шага названо, что он заполняет, и ожидание по пунктам; после запуска оно не меняется (оно в state.json);
-- один шаг может заполнять несколько составляющих (сборка документа): у каждой свои пункты и свой ответ ворот;
-- пока по прошлому шагу нет ответа ворот по каждой составляющей, следующий не начать;
-- «дал» принимается только с фрагментом на каждый пункт ожидания; фрагменты дословно есть в результате шага,
-  разные, и в пределах шага один фрагмент не доказывает два пункта;
-- после «частично» и «не дал» следующий шаг добирает то же место или называет дыру, с которой идёт дальше (--gap);
-  третьей попытки на то же место без «дал» нет — место помечается на доске «нечем»;
-- опорные выводы из разбора и идеи, принесённые человеком, смотрит не автор;
-- проверяющий перед сдачей оценивает каждое «дал»: «слабо» место на доске не закрывает;
-- перед сдачей доска закрыта, выводы после последней правки смотрел не автор, решения человека выполнены.
-Выполнено ли ожидание по существу, решает оркестратор.
+(route.py init). Себе оценок оркестратор не ставит: готова ли часть, решает проверяющий. Скрипт проверяет форму:
+- до шага названо, что он заполняет, и чего от него ждут (одной-несколькими строками --expects);
+- сборку итогового документа не начать, пока опорные выводы из разбора не проверены не автором;
+- финальная проверка идёт одним порядком: проверка → исправление → проверка только исправленного → сдача.
+  Имена её файлов задаёт скрипт (route.py review), третьей проверки нет, правка оркестратора записывается
+  (route.py fix) и вызова не стоит; после первой проверки других шагов нет;
+- проверяющий по каждой части пишет «заполнено» (с фрагментом), «частично» или «нет»;
+- всё неснятое и все незаполненные части названы в разделе сдачи «Не закрыто»; такая сдача выходит черновиком;
+- опорные выводы и идеи, принесённые человеком, смотрит не автор; решения человека выполнены.
+Держит ли фрагмент смысл, решает проверяющий; скрипт этого не знает.
 """
+import csv
+import difflib
 import hashlib
 import os
 import re
 
-BOARD = "00-board.md"
-FINAL = "review-final.md"
+FINALS = ("review-final.md", "review-final-2.md")  # первая проверка и узкая повторная; третьей нет
+FINAL = FINALS[0]
+REVIEWER = "meaning-review"
+RECHECK_LIST = os.path.join("checks", "recheck.md")      # что смотрит повторная проверка
+CHECKED_COPY = os.path.join("checks", "reviewed-doc.md")  # документ, каким его видела первая проверка
 # Что заполняет шаг, если не составляющую: разбор и сбор сырья; проверка не автором; исправление по ней; сборка документа
 SERVICE_FILLS = ("подготовка", "проверка", "исправление", "сборка")
-ANSWERS = ("дал", "частично", "не дал")
 MIN_EXPECT = 30
 MIN_FRAGMENT = 20
-GATES_LIST = os.path.join("checks", "gates.md")  # ответы «дал» для проверяющего перед сдачей
-# строка проверяющего по каждому «дал»: «Ворота 3: отвечает» или «Ворота 3: слабо — почему»
-RATING = re.compile(r"^\W*Ворота\s+(\d+(?:\.\d+)?)\s*:\s*(отвечает|слабо)\b[ \t—–:.-]*(.*)$", re.I | re.M)
+ATTEMPTS = 2          # попыток на один круг финальной проверки: дальше — черновик с пометкой «не проверено»
+OPEN_HEAD = re.compile(r"^#{1,4}\s*Не закрыто\b.*$", re.M | re.I)
+BLOCKER = re.compile(r"^[ \t#*-]*(С-\d+)\s*\**\s*\[блок\]", re.M)
+VERDICT = re.compile(r"^[ \t*-]*(С-\d+)\**\s*:\s*\**\s*(снято|осталось)\b(.*)$", re.M | re.I)
+PART_LINE = re.compile(r"^[ \t*-]*ЧАСТЬ\s+«([^»]+)»\**\s*:\s*\**\s*(заполнено|частично|нет)\b[ \t—–:.-]*(.*)$", re.M | re.I)
 ANCHOR = re.compile(r"^\W*ОПОРНЫЙ\s+(\d+)\s*:\s*\S", re.M)
 MIN_REASON = 10
-TRIES = 3  # третьей попытки на то же место после двух ответов без «дал» подряд нет
 
 
 def read(path):
@@ -65,57 +68,54 @@ def match(fills, names):
 
 
 def parts(step):
-    """Что заполняет шаг: [{"fills", "expects": [пункты], "gate"}]. Шаги, записанные до появления частей, — одна часть."""
+    """Что заполняет шаг: [{"fills", "expects"}]. Записи прежней формы читаются как одна часть."""
     if "parts" in step:
         return step["parts"]
     if not step.get("fills"):
         return []
-    old = {"fills": step["fills"], "expects": [step.get("expects", "")], "gate": step.get("gate")}
-    if old["gate"] and "fragments" not in old["gate"]:
-        old["gate"] = dict(old["gate"], fragments=[old["gate"].get("fragment", "")])
-    return [old]
-
-
-def part_id(step, k):
-    """Номер ответа ворот: «3», а когда частей несколько — «3.1», «3.2»."""
-    return str(step["n"]) if len(parts(step)) == 1 else "%d.%d" % (step["n"], k + 1)
+    return [{"fills": step["fills"], "expects": [step.get("expects", "")]}]
 
 
 def closed(st):
     return [s for s in st.get("steps", []) if s.get("status") != "running" and parts(s)]
 
 
-def answered(st, names=None):
-    """(шаг, номер части, часть) с ответом ворот, по порядку шагов; names — только эти составляющие."""
-    return [(s, k, p) for s in closed(st) for k, p in enumerate(parts(s))
-            if p.get("gate") and (names is None or p["fills"] in names)]
+def done_reviews(st):
+    """{номер круга: шаг} по удавшимся финальным проверкам."""
+    return {FINALS.index(s["artifact"]) + 1: s for s in closed(st)
+            if s["role"] == REVIEWER and s["artifact"] in FINALS and s.get("status") == "done"}
 
 
-def ungated(st):
-    return [s for s in closed(st) if s.get("status") == "done" and any(not p.get("gate") for p in parts(s))]
+def attempts(st, artifact):
+    return sum(1 for s in st.get("steps", []) if s["artifact"] == artifact and s["role"] == REVIEWER)
 
 
-def misses(st, name):
-    """Сколько последних ответов ворот по этой составляющей подряд — не «дал»."""
-    n = 0
-    for _, _, p in reversed(answered(st, [name])):
-        if p["gate"]["answer"] == "дал":
-            break
-        n += 1
-    return n
+def next_review(st):
+    """(имя файла следующей проверки, причина отказа)."""
+    done = done_reviews(st)
+    if 2 in done:
+        return None, ("обе проверки уже прошли, третьей нет: что осталось, перенеси в раздел сдачи «Не закрыто»")
+    name = FINALS[1] if 1 in done else FINAL
+    if 1 in done and not any(is_fix(s) and s["n"] > done[1]["n"] for s in closed(st)):
+        return None, "после первой проверки ничего не исправлено: повторно проверять нечего (правку запиши route.py fix)"
+    if attempts(st, name) >= ATTEMPTS:
+        return None, ("%s не удалась %d раза: больше не зови, в разделе сдачи «Не закрыто» напиши, что это не проверено"
+                      % (name, ATTEMPTS))
+    return name, ""
 
 
-def last_missed(st, names):
-    """(шаг, составляющие без «дал») по последнему шагу, который заполнял составляющие TO-BE."""
-    got = answered(st, names)
-    if not got:
-        return None, []
-    step = max(got, key=lambda x: x[0]["n"])[0]
-    return step, [p["fills"] for s, _, p in got if s is step and p["gate"]["answer"] != "дал"]
+def is_fix(step):
+    return [p["fills"] for p in parts(step)] == ["исправление"] and step.get("status") == "done"
 
 
-def check_start(st, names, asked, gap):
-    """asked — [(что заполняет, [пункты ожидания])]. Возвращает (части шага, ошибка)."""
+def assembles(artifact, asked_parts, names):
+    """Шаг собирает документ для человека: по нему опорные выводы уже должны быть проверены."""
+    filled = [p["fills"] for p in asked_parts]
+    return artifact.startswith("06-") or "сборка" in filled or sum(f in names for f in filled) > 1
+
+
+def check_start(task, st, names, artifact, asked):
+    """asked — [(что заполняет, [чего ждём])]. Возвращает (части шага, ошибка)."""
     if not asked:
         return None, "--fills: что заполняет шаг — составляющая TO-BE (%s) или %s; после неё --expects" % (
             "; ".join(names), ", ".join(SERVICE_FILLS))
@@ -127,126 +127,152 @@ def check_start(st, names, asked, gap):
                 fills, "; ".join(names), ", ".join(SERVICE_FILLS))
         points = [x.strip() for x in points if x and x.strip()]
         if not points or any(len(x) < MIN_EXPECT for x in points):
-            return None, ("--expects по «%s»: что должно появиться, чтобы идти дальше, — так, чтобы на это можно было "
-                          "ответить «нет»; каждый пункт не короче %d знаков: что именно, по скольким объектам, чем видно"
-                          % (name, MIN_EXPECT))
-        if any(";" in x for x in points):
-            return None, ("--expects по «%s»: в пункте несколько ожиданий через «;» — раздели на отдельные --expects: "
-                          "каждому нужен свой фрагмент" % name)
+            return None, ("--expects по «%s»: что должно появиться, чтобы идти дальше; не короче %d знаков: что именно, "
+                          "по скольким объектам, чем видно" % (name, MIN_EXPECT))
         if any(p["fills"] == name for p in out):
-            return None, "--fills «%s» названо дважды: пункты одной составляющей идут подряд после одного --fills" % name
-        out.append({"fills": name, "expects": points, "gate": None})
+            return None, "--fills «%s» названо дважды" % name
+        out.append({"fills": name, "expects": points})
     if len(out) > 1 and any(p["fills"] not in names for p in out):
         return None, "несколько --fills — только составляющие TO-BE; служебный шаг заполняет что-то одно"
-    waiting = ungated(st)
-    if waiting:
-        left = [p["fills"] for p in parts(waiting[0]) if not p.get("gate")]
-        return None, ("у шага %d нет ответа ворот по «%s»: python3 scripts/route.py gate <папка> %d "
-                      "дал|частично|\"не дал\"" % (waiting[0]["n"], "», «".join(left), waiting[0]["n"]))
-    for p in out:
-        if p["fills"] in names and misses(st, p["fills"]) >= TRIES - 1:
-            return None, "по «%s» уже %d ответа без «дал» подряд — пометь на доске «нечем» с версией и следующим шагом" % (
-                p["fills"], misses(st, p["fills"]))
-    prev, missed = last_missed(st, names)  # служебный шаг между ними промах по составляющей не снимает
-    now = [p["fills"] for p in out]
-    exempt = all(x not in names and x in ("проверка", "исправление") for x in now)
-    dropped = [x for x in missed if x not in now]
-    if dropped and not exempt and len((gap or "").strip()) < MIN_FRAGMENT:
-        return None, ("ворота шага %d не ответили «дал» по «%s»: добери это место или назови дыру, с которой идёшь дальше "
-                      "(--gap \"что не получено и почему идём дальше\")" % (prev["n"], "», «".join(dropped)))
+    if 1 in done_reviews(st) and [p["fills"] for p in out] != ["исправление"]:
+        return None, ("после финальной проверки других шагов нет: только исправление (route.py fix или шаг "
+                      "--fills исправление) и повторная проверка (route.py review)")
+    if assembles(artifact, out, names):
+        missing = anchor_errors(task, st)
+        if missing:
+            return None, "сборку документа не начинают, пока опорные выводы не проверены: %s" % "; ".join(missing)
     return out, ""
 
 
-def step_text(task, step):
-    files = [step["artifact"]] + [p for p in step.get("changed", []) if p.endswith(".md")]
-    return "\n".join(read(os.path.join(task, f)) for f in dict.fromkeys(files) if f != "log.md")
-
-
-def check_gate(task, step, answer, fragments, note, only=None):
-    """Возвращает (номер части, ошибка). only — составляющая из --for; нужна, когда частей без ответа несколько."""
-    if answer not in ANSWERS:
-        return None, "ответ ворот: %s" % ", ".join(ANSWERS)
-    todo = [k for k, p in enumerate(parts(step)) if not p.get("gate")]
-    if only:
-        todo = [k for k in todo if norm(parts(step)[k]["fills"]) == norm(only)]
-        if not todo:
-            return None, "по «%s» у шага %d ответа не ждут: такой части нет или ответ уже есть" % (only, step["n"])
-    if not todo:
-        return None, "у шага %d ответы уже есть — они не переписываются" % step["n"]
-    if len(todo) > 1:
-        return None, "шаг заполняет несколько составляющих — ответь по каждой отдельно: --for \"%s\"" % (
-            "\" | \"".join(parts(step)[k]["fills"] for k in todo))
-    k = todo[0]
-    part = parts(step)[k]
-    if answer != "дал":
-        if len((note or "").strip()) < MIN_FRAGMENT:
-            return k, "при «%s» напиши, чего не хватило (--note)" % answer
-        return k, ""
-    points = part["expects"]
-    frags = [norm(f.strip("«» ")) for f in fragments or []]
-    if len(frags) != len(points):
-        return k, ("«дал» по «%s»: пунктов ожидания %d, фрагментов %d — на каждый пункт свой --fragment в том же "
-                   "порядке. Нет фрагмента на пункт — это «частично»:\n%s" % (
-                       part["fills"], len(points), len(frags),
-                       "\n".join("  %d. %s" % (i + 1, x) for i, x in enumerate(points))))
-    if any(len(f) < MIN_FRAGMENT for f in frags):
-        return k, "«дал» принимается только с фрагментами из результата (каждый не короче %d знаков)" % MIN_FRAGMENT
-    text = norm(step_text(task, step))
-    if any(f not in text for f in frags):
-        bad = next(i for i, f in enumerate(frags) if f not in text)
-        return k, "фрагмента для пункта %d в результате шага нет — приведи дословно из %s" % (bad + 1, step["artifact"])
-    used = [norm(f.strip("«» ")) for j, p in enumerate(parts(step)) if j != k and p.get("gate")
-            for f in p["gate"].get("fragments", [])]
-    for i, f in enumerate(frags):
-        if any(f in other or other in f for other in frags[:i] + used):
-            return k, ("фрагмент для пункта %d уже доказывает другой пункт этого шага — один фрагмент не закрывает "
-                       "два" % (i + 1))
-    return k, ""
-
-
 def digest(path):
+    """Отпечаток документа без раздела «Не закрыто»: его дописывают после проверки, выводов он не меняет."""
+    text = read(path)
+    m = OPEN_HEAD.search(text)
+    if m:
+        nxt = re.search(r"^#{1,4}\s", text[m.end():], re.M)
+        text = text[:m.start()] + (text[m.end() + nxt.start():] if nxt else "")
+    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+
+def file_hash(path):
     return hashlib.sha256(read(path).encode("utf-8")).hexdigest()
 
 
-def final_target(task):
-    m = re.search(r"^Артефакт:\s*(\S+)", read(os.path.join(task, FINAL)), re.M)
+def target_of(text):
+    m = re.search(r"^Артефакт:\s*(\S+)", text, re.M)
     return m.group(1) if m else ""
 
 
-def passed(st, names, before=None):
-    """(шаг, номер части, часть), где оркестратор ответил «дал» (при before — только раньше этого шага)."""
-    return [x for x in answered(st, names)
-            if x[2]["gate"]["answer"] == "дал" and (before is None or x[0]["n"] < before)]
+def final_target(task):
+    return target_of(read(os.path.join(task, FINAL)))
 
 
-def gates_list(st, names):
-    """Список для проверяющего: что ждали по пунктам и какой фрагмент привели на каждый."""
-    out = ["# Ответы «дал» на проверку не автором", "",
-           "По каждому номеру — строка в review-final.md: «Ворота N: отвечает» или «Ворота N: слабо — почему».",
-           "Вопрос один: показывает ли каждый фрагмент, что случилось именно то, что ждали в его пункте. "
-           "Слаб хотя бы один пункт — «слабо».", ""]
-    for s, k, p in passed(st, names):
-        out += ["## Ворота %s — %s (%s)" % (part_id(s, k), p["fills"], s["artifact"])]
-        for i, (point, frag) in enumerate(zip(p["expects"], p["gate"]["fragments"])):
-            out += ["%d. Ждали: %s" % (i + 1, point), "   Фрагмент: «%s»" % frag.strip("«» ")]
-        out.append("")
+def blockers(text):
+    return list(dict.fromkeys(BLOCKER.findall(text)))
+
+
+def part_verdicts(text, names):
+    out = {}
+    for name, word, rest in PART_LINE.findall(text):
+        canon = match(name, names)
+        if canon in names:
+            out[canon] = (word.lower(), rest.strip())
+    return out
+
+
+def task_documents(task):
+    """Тексты, из которых проверяющий вправе брать фрагмент о готовности части: документы задачи, а не проверки и лог."""
+    texts = []
+    for f in sorted(os.listdir(task)):
+        if f.endswith(".md") and f not in ("log.md", "00-tz.md", "00-board.md") and not f.startswith("review-"):
+            texts.append(read(os.path.join(task, f)))
+    return norm("\n".join(texts))
+
+
+def review_form(task, artifact, names):
+    """Ошибки формы файла финальной проверки."""
+    text, errors = read(os.path.join(task, artifact)), []
+    target = target_of(text)
+    if not target or not os.path.exists(os.path.join(task, target)):
+        errors.append("%s: нет строки «Артефакт: <проверенный документ>» или файла нет" % artifact)
+    verdicts = part_verdicts(text, names)
+    docs = None
+    for name in names:
+        if name not in verdicts:
+            if artifact == FINAL:
+                errors.append("%s: по части «%s» нет строки «ЧАСТЬ «…»: заполнено, частично или нет»" % (artifact, name))
+            continue
+        word, rest = verdicts[name]
+        if word == "заполнено":
+            quote = re.search(r"«([^«»]+)»", rest)
+            docs = task_documents(task) if docs is None else docs
+            if not quote or len(norm(quote.group(1))) < MIN_FRAGMENT or norm(quote.group(1)) not in docs:
+                errors.append("%s: «%s» — «заполнено» без дословного фрагмента из документов задачи (не короче %d знаков)"
+                              % (artifact, name, MIN_FRAGMENT))
+        elif len(rest) < MIN_REASON:
+            errors.append("%s: «%s» — «%s» без объяснения, чего не хватает" % (artifact, name, word))
+    if artifact == FINALS[1]:
+        answered = {c.upper() for c, _, _ in VERDICT.findall(text)}
+        for code in blockers(read(os.path.join(task, FINAL))):
+            if code not in answered:
+                errors.append("%s: по замечанию %s нет строки «снято» или «осталось»" % (artifact, code))
+    return errors
+
+
+def recheck_list(task):
+    """Задание повторной проверке: блокирующие замечания и изменённые строки, а не весь документ."""
+    first = read(os.path.join(task, FINAL))
+    target = target_of(first)
+    before = read(os.path.join(task, CHECKED_COPY)).split("\n")
+    after = read(os.path.join(task, target)).split("\n")
+    changed = [line for line in difflib.unified_diff(before, after, lineterm="", n=0)
+               if line[:1] in "+-" and not line.startswith(("+++", "---"))]
+    out = ["# Повторная проверка: только это", "", "Документ: %s" % target, "",
+           "По каждому замечанию — строка «С-NN: снято» или «С-NN: осталось — почему».",
+           "Новые замечания — только по изменённым строкам, с новыми номерами.", "",
+           "## Блокирующие замечания первой проверки"]
+    out += ["- %s" % c for c in blockers(first)] or ["- нет"]
+    out += ["", "## Изменённые строки (- было, + стало)", "```"] + (changed or ["нет"]) + ["```"]
     return "\n".join(out) + "\n"
 
 
-def ratings(task):
-    return {n: (word.lower(), why.strip()) for n, word, why in RATING.findall(read(os.path.join(task, FINAL)))}
+def unresolved(task, st):
+    done = done_reviews(st)
+    if 1 not in done:
+        return []
+    first = read(os.path.join(task, FINAL))
+    if 2 not in done:
+        return blockers(first)
+    second = read(os.path.join(task, FINALS[1]))
+    said = {c.upper(): w.lower() for c, w, _ in VERDICT.findall(second)}
+    left = [c for c in blockers(first) if said.get(c) != "снято"]
+    return left + [c for c in blockers(second) if c not in blockers(first)]
 
 
-def unrated(task, st, names, final_n):
-    """Ошибки формы: по какому «дал» проверяющий не ответил."""
-    got, errors = ratings(task), []
-    for s, k, _ in passed(st, names, before=final_n):
-        n = part_id(s, k)
-        if n not in got:
-            errors.append("%s: нет строки «Ворота %s: отвечает» или «Ворота %s: слабо — почему»" % (FINAL, n, n))
-        elif got[n][0] == "слабо" and len(got[n][1]) < MIN_REASON:
-            errors.append("%s: «Ворота %s: слабо» без объяснения" % (FINAL, n))
-    return errors
+def states(task, st, names):
+    """{составляющая: «заполнено» / «частично» / «нет» / «не оценено»} по проверкам не автором."""
+    out = {n: ("не оценено", "") for n in names}
+    for k in sorted(done_reviews(st)):
+        out.update(part_verdicts(read(os.path.join(task, FINALS[k - 1])), names))
+    return {n: v[0] for n, v in out.items()}
+
+
+def open_section(task):
+    text = read(os.path.join(task, "08-handoff.md"))
+    m = OPEN_HEAD.search(text)
+    if not m:
+        return None
+    nxt = re.search(r"^#{1,4}\s", text[m.end():], re.M)
+    return text[m.end():m.end() + nxt.start()] if nxt else text[m.end():]
+
+
+def disclosure(task, st, names):
+    """(что обязано быть названо в «Не закрыто»: незаполненные части, неснятые замечания, непроверенное)."""
+    done = done_reviews(st)
+    not_full = [n for n, v in states(task, st, names).items() if v != "заполнено"]
+    last = max((s["n"] for s in done.values()), default=0)
+    unchecked = not done or any(is_fix(s) and s["n"] > last for s in closed(st))
+    return not_full, unresolved(task, st), unchecked
 
 
 def anchor_errors(task, st):
@@ -294,8 +320,20 @@ def decisions(tz):
     return out
 
 
-def board_rows(task):
-    return [line for line in read(os.path.join(task, BOARD)).splitlines() if line.lstrip().startswith("|")]
+SEARCH_NOTE = "текст из поисковой выдачи"  # пометка add_source.py --origin search
+SEARCH_SAID = re.compile(r"поисков\w*\s+выдач", re.I)
+
+
+def search_only(task):
+    """id источников из поисковой выдачи, на которые опирается то, что получит человек."""
+    try:
+        with open(os.path.join(task, "sources.csv"), encoding="utf-8", newline="") as f:
+            weak = {r["id"] for r in csv.DictReader(f) if SEARCH_NOTE in (r.get("note") or "")}
+    except OSError:
+        return []
+    shown = "".join(read(os.path.join(task, f)) for f in dict.fromkeys(
+        (final_target(task), "08-handoff.md", "final-trace.md", os.path.join("checks", "sources-used.json"))) if f)
+    return sorted(i for i in weak if re.search(r"\b%s\b" % i, shown))
 
 
 def ready_errors(task, st, tz):
@@ -303,47 +341,40 @@ def ready_errors(task, st, tz):
     names = components(tz)
     if not names:
         return []
-    errors = []
-    finals = [s for s in closed(st) if s["role"] == "meaning-review" and s["artifact"] == FINAL
-              and s.get("status") == "done"]
-    weak = {n for n, (word, _) in ratings(task).items() if word == "слабо"} if finals else set()
-    if not board_rows(task):
-        errors.append("нет доски %s с таблицей по составляющим TO-BE" % BOARD)
-    for name in names:
-        row = next((r for r in board_rows(task) if norm(name) in norm(r)), None)
-        cells = [c.strip() for c in row.strip().strip("|").split("|")] if row else []
-        state = next((norm(c) for c in cells if norm(c) in ("пусто", "частично", "заполнено", "нечем")), "")
-        if not row or state not in ("заполнено", "нечем"):
-            errors.append("доска: «%s» не закрыта — нужно «заполнено» или «нечем»%s"
-                          % (name, " (сейчас «%s»)" % state if state else ""))
-        elif state == "заполнено" and not passed(st, [name]):
-            errors.append("доска: «%s» помечена «заполнено», а ни один шаг по ней не прошёл ворота с «дал»" % name)
-        elif state == "заполнено" and all(part_id(s, k) in weak for s, k, _ in passed(st, [name])):
-            errors.append("доска: «%s» помечена «заполнено», а проверяющий счёл «дал» слабым — добери и проверь заново "
-                          "или пометь «нечем» с версией и шагом" % name)
-        elif state == "нечем" and not ("версия" in norm(row) and "шаг" in norm(row)):
-            errors.append("доска: «%s» — «нечем» без лучшей версии и следующего шага человека в той же строке" % name)
-    for s in ungated(st):
-        errors.append("у шага %d нет ответа ворот" % s["n"])
-    errors += anchor_errors(task, st) + human_ideas_errors(task, st)
-    if not finals:
-        errors.append("перед сдачей выводы смотрит не автор: нет шага meaning-review → %s" % FINAL)
-    else:
-        final = finals[-1]
-        errors += unrated(task, st, names, final["n"])
-        if final.get("review_hash") and final["review_hash"] != digest(os.path.join(task, FINAL)):
-            errors.append("%s менялся после того, как проверяющий его сдал" % FINAL)
-        later = [s for s in closed(st) if s["n"] > final["n"]]
-        for s in later:
-            if [x["fills"] for x in parts(s)] != ["исправление"]:
-                errors.append("после проверки выводов шёл шаг %d («%s») — выводы менялись, проверь заново" % (
-                    s["n"], "», «".join(x["fills"] for x in parts(s))))
+    errors = anchor_errors(task, st) + human_ideas_errors(task, st)
+    done = done_reviews(st)
+    if 1 not in done and attempts(st, FINAL) < ATTEMPTS:
+        errors.append("перед сдачей выводы смотрит не автор: route.py review → %s" % FINAL)
+    for k, step in sorted(done.items()):
+        if step.get("review_hash") and step["review_hash"] != file_hash(os.path.join(task, FINALS[k - 1])):
+            errors.append("%s менялся после того, как проверяющий его сдал" % FINALS[k - 1])
+    if 1 in done:
         target = final_target(task)
-        seen = (later[-1] if later else final).get("target_hash")
-        if not target or not os.path.exists(os.path.join(task, target)):
-            errors.append("%s: нет строки «Артефакт: <итоговый файл>» или файла нет" % FINAL)
-        elif seen and seen != digest(os.path.join(task, target)):
-            errors.append("%s менялся после проверки выводов не шагом «исправление»" % target)
+        stamped = [s for s in closed(st) if s.get("target_hash")]
+        if target and stamped and stamped[-1]["target_hash"] != digest(os.path.join(task, target)):
+            errors.append("%s изменён после последней записи — запиши правку: route.py fix <папка> \"что исправлено\""
+                          % target)
+    not_full, left, unchecked = disclosure(task, st, names)
+    thin = search_only(task)
+    if not_full or left or unchecked or thin:
+        section = open_section(task)
+        if section is None:
+            errors.append("в 08-handoff.md нет раздела «Не закрыто», а есть что в нём назвать")
+        else:
+            for name in not_full:
+                if norm(name) not in norm(section):
+                    errors.append("«Не закрыто»: не названа часть «%s», которая не заполнена" % name)
+            for code in left:
+                line = next((x for x in section.split("\n") if re.search(r"<!--\s*%s\s*-->" % code, x)), "")
+                if len(re.sub(r"<!--.*?-->", "", line).strip(" -*•")) < MIN_FRAGMENT:
+                    errors.append("«Не закрыто»: замечание %s не снято и не названо — строка словами и в её конце "
+                                  "невидимая метка с его номером (<!-- номер -->)" % code)
+            if unchecked and not re.search(r"не\s+провер", section, re.I):
+                errors.append("«Не закрыто»: есть непроверенное (правки после проверки или самой проверки нет) — "
+                              "это должно быть сказано словами «не проверено»")
+            if thin and not SEARCH_SAID.search(section):
+                errors.append("«Не закрыто»: выводы опираются на источники из поисковой выдачи (%s), страницы целиком "
+                              "не читались — это должно быть сказано, со словами «поисковой выдачи»" % ", ".join(thin))
     chosen = decisions(tz)
     exists = lambda *f: any(os.path.exists(os.path.join(task, x)) for x in f)
     if chosen.get(PLAN_TESTS) == "да" and not exists("03-plan.md", "03-backlog.md"):
@@ -353,21 +384,40 @@ def ready_errors(task, st, tz):
     return errors
 
 
-def summary(task, st, tz):
-    """Строки доски для route.py next: составляющие и последний ответ ворот по каждой, счёт ответов."""
+def draft_notes(task, st, tz):
+    """Почему сдача — черновик; пусто — всё заполнено, снято и проверено."""
     names = components(tz)
     if not names:
         return []
+    not_full, left, unchecked = disclosure(task, st, names)
+    out = []
+    if not_full:
+        out.append("не заполнены: " + ", ".join(not_full))
+    if left:
+        out.append("не сняты замечания: " + ", ".join(left))
+    if unchecked:
+        out.append("есть непроверенные правки или не было проверки")
+    if search_only(task):
+        out.append("часть опор только из поисковой выдачи: " + ", ".join(search_only(task)))
+    return out
+
+
+def summary(task, st, tz):
+    """Строки доски для route.py next."""
+    names = components(tz)
+    if not names:
+        return []
+    verdicts = states(task, st, names)
     out = ["Составляющие TO-BE:"]
     for name in names:
-        got = answered(st, [name])
-        out.append("  — %s: %s" % (name, "шаг %d, ворота «%s»" % (got[-1][0]["n"], got[-1][2]["gate"]["answer"])
-                                   if got else "шагов не было"))
-    for s in ungated(st):
-        out.append("Ждёт ответа ворот: шаг %d (%s) — %s" % (
-            s["n"], s["role"], ", ".join(p["fills"] for p in parts(s) if not p.get("gate"))))
-    answers = [p["gate"]["answer"] for _, _, p in answered(st)]
-    out.append("Ворота: " + ", ".join("%s %d" % (a, answers.count(a)) for a in ANSWERS))
-    if not any(s["artifact"] == FINAL and s.get("status") == "done" for s in closed(st)):
-        out.append("Перед сдачей: проверка выводов не автором → %s" % FINAL)
+        n = sum(1 for s in closed(st) if s.get("status") == "done" and any(p["fills"] == name for p in parts(s)))
+        out.append("  — %s: шагов %d; по проверке — %s" % (name, n, verdicts[name]))
+    done = done_reviews(st)
+    if 1 not in done:
+        out.append("Дальше перед сдачей: route.py review (первая проверка не автором)")
+    elif 2 not in done:
+        out.append("Проверка 1 из 2 прошла; неснятых замечаний %d. Дальше: исправление и route.py review, или сдача с "
+                   "разделом «Не закрыто»" % len(unresolved(task, st)))
+    else:
+        out.append("Обе проверки прошли; неснятых замечаний %d. Дальше только сдача" % len(unresolved(task, st)))
     return out
