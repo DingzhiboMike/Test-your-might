@@ -3,6 +3,10 @@
 Здесь у каждого числа и каждой длинной цитаты такого документа должна быть опора.
 
   python3 scripts/check_trace.py tasks/<папка> [<итоговый документ> …]      # без имён — все, что есть в папке
+                                              [--delivered <файл>]             # документ на руки с любым именем
+
+Документ на руки — тот, что идёт на финальную проверку (route.py review): он проверяется под любым именем. До первой
+проверки его называет --delivered, после — строка «Артефакт:» в review-final.md.
 
 Опора — либо цитата с id на той же строке документа («…» [F-007], и число есть в цитате), либо строка в final-trace.md:
 
@@ -13,8 +17,8 @@
 
 Что сверяется: фраза есть в документе; фрагмент источника есть в сыром тексте и содержит то же число (процент — со
 знаком %); расчёт есть в numbers.csv с тем же значением; «наш выбор» и «оценка» принимаются, только когда читатель
-видит это в самой строке документа (слова «оценка», «наш», «порог», «план», «предлагаем», «выбор»). В 06-* должна
-быть хотя бы одна опора на источник, если источники в реестре есть.
+видит это в самой строке документа (слова «оценка», «наш», «порог», «план», «предлагаем», «выбор»). В 06-* и в
+документе на руки должна быть хотя бы одна опора на источник, если источники в реестре есть.
 
 Чисел считается: все проценты, дроби и числа из двух и более цифр. Не считаются: годы, номера пунктов и id, одиночные
 цифры без знака процента, цифры в именах файлов. Не сверяется: утверждения без чисел и цитат, и держит ли фрагмент смысл фразы — это работа
@@ -27,6 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_quotes import QUOTE_RE, found_in_order, load_registry, norm, parts  # noqa: E402
+import gates  # noqa: E402
 
 TRACE = "final-trace.md"
 DOCS = ("06-directions.md", "06-validation.md", "06-research.md", "08-handoff.md")
@@ -85,6 +90,8 @@ def source_problem(task, reg, quote, sid, cache):
     r = reg.get(sid)
     if not r:
         return "%s нет в реестре" % sid
+    if r.get("read") == "abstract":
+        return "%s: прочитана только аннотация, опорой она не служит" % sid
     if r.get("read") == "not-read" or r.get("method") == "summary":
         return "%s: сырого текста нет, опорой быть не может" % sid
     if sid not in cache:
@@ -145,7 +152,7 @@ def covers(kind, extra, value, percent, line):
     return bool(VISIBLE.search(line))
 
 
-def check_doc(task, name, rows, reg, cache, errors, counts):
+def check_doc(task, name, rows, reg, cache, errors, counts, delivered=""):
     asked = norm(read(os.path.join(task, "00-tz.md")))  # слова человека из задания — не цитата источника
     text = read(os.path.join(task, name))
     sourced = 0
@@ -172,29 +179,32 @@ def check_doc(task, name, rows, reg, cache, errors, counts):
             if len(q.split()) >= LONG_QUOTE_WORDS and norm(q) not in asked and not any(norm(q) in norm(s) for s, _ in inline) and not any(
                     r[1] == "источник" and norm(q) in norm(r[2]) for r in here):
                 errors.append("%s, строка %d: цитата «%s…» без опоры на фрагмент источника" % (name, i, q[:50]))
-    if name.startswith("06-") and reg and not sourced:
+    if (name.startswith("06-") or (name == delivered and name != "08-handoff.md")) and reg and not sourced:
         errors.append("%s: ни одной опоры на источник — проверка прошла бы вхолостую" % name)
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    argv, delivered = gates.take_delivered(sys.argv[1:])
+    args = [a for a in argv if not a.startswith("--")]
     if not args or not os.path.isdir(args[0]):
         sys.stderr.write(__doc__)
         return 2
     task = args[0].rstrip("/")
-    names = [n for n in (args[1:] or DOCS) if n in DOCS and os.path.exists(os.path.join(task, n))]
+    delivered = delivered or gates.final_target(task)
+    docs = DOCS + ((delivered,) if delivered and delivered not in DOCS else ())
+    names = [n for n in (args[1:] or docs) if n in docs and os.path.exists(os.path.join(task, n))]
     if not names:
         print("Опоры итогового документа: проверять нечего.")
         return 0
     reg, cache, errors = load_registry(task), {}, []
     counts = {"источник": 0, "расчёт": 0, "своё": 0, "без опоры": 0}
     rows = trace_rows(task, reg, errors, cache)
-    everything = norm(squeeze(" ".join(read(os.path.join(task, n)) for n in DOCS)))
+    everything = norm(squeeze(" ".join(read(os.path.join(task, n)) for n in docs)))
     for phrase, _, _ in rows:
         if norm(squeeze(phrase)) not in everything:
             errors.append("%s: фразы «%s» нет ни в одном итоговом документе" % (TRACE, phrase[:50]))
     for name in names:
-        check_doc(task, name, rows, reg, cache, errors, counts)
+        check_doc(task, name, rows, reg, cache, errors, counts, delivered)
     total = sum(counts.values())
     summary = ("чисел %d: с источником %d, расчётом %d, помечено своим выбором или оценкой %d, без опоры %d"
                % (total, counts["источник"], counts["расчёт"], counts["своё"], counts["без опоры"]))

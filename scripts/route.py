@@ -60,9 +60,9 @@ READY_BY_ARTIFACT = [
     ("check_forecast.py", [], ("02f-forecast.md",)),
     ("check_ideas.py", [], ("02g-ideas-check.md",)),
     ("check_effort.py", [], ()),
-    ("check_trace.py", [], ("06-directions.md", "06-validation.md", "06-research.md", "08-handoff.md")),
+    ("check_trace.py", [], ("06-directions.md", "06-validation.md", "06-research.md", "08-handoff.md", "review-final.md")),
     ("check_readable.py", [], ("02e-position.md", "03-backlog.md", "06-validation.md", "06-research.md",
-                               "06-directions.md", "07a-analyst.md", "08-handoff.md")),
+                               "06-directions.md", "07a-analyst.md", "08-handoff.md", "review-final.md")),
     ("check_rehearsal.py", [], ("03c-rehearsal.md",)),
     ("audit_sample.py", ["--check"], ("audit-plan.md",)),
 ]
@@ -283,6 +283,17 @@ def in_task(task, path):
     return p, ""
 
 
+def document_errors(task, rel):
+    """Опоры и читаемость документа на руки, каким бы ни было его имя: вывод тех проверок, что нашли ошибки."""
+    out = []
+    for args in (["check_trace.py", task, rel], ["check_readable.py", os.path.join(task, rel)]):
+        r = subprocess.run([sys.executable, os.path.join(HERE, args[0])] + args[1:] + ["--delivered", rel],
+                           capture_output=True, text=True)
+        if r.returncode:
+            out.append("== %s\n%s" % (args[0], r.stdout.strip()))
+    return out
+
+
 def cmd_review(task, target):
     """Финальная проверка не автором: первая или узкая повторная. Имя файла, а значит и число кругов, задаёт скрипт."""
     st = load(task)
@@ -303,6 +314,12 @@ def cmd_review(task, target):
             return 1
     else:
         rel = gates.final_target(task)
+    # документ на руки проверяют скрипты до вызова проверяющего: правка после проверки стоила бы круга
+    failed = document_errors(task, rel)
+    if failed:
+        print("Проверка не начата, вызов не потрачен: документ на руки %s не проходит проверки скриптов." % rel)
+        print("\n".join(failed))
+        return 1
     os.makedirs(os.path.join(task, "checks"), exist_ok=True)
     if name == gates.FINAL:
         shutil.copyfile(os.path.join(task, rel), os.path.join(task, gates.CHECKED_COPY))

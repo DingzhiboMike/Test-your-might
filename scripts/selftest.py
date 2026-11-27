@@ -505,46 +505,26 @@ def effort_tests(root):
     expect("усилие: без свободных вызовов пропуск — предупреждение, не ошибка", r.returncode == 0 and "предупреждение" in r.stdout, r.stdout)
     open(os.path.join(d, "02c-validation.md"), "w", encoding="utf-8").write("ГИПОТЕЗА 1 — а\nВердикт:    сузить\n")
     hand = lambda t: open(os.path.join(d, "08-handoff.md"), "w", encoding="utf-8").write(t)
-    svc = lambda t: open(os.path.join(d, "08-service.md"), "w", encoding="utf-8").write(
-        "# Служебная сдача\n\n## Рекомендации и пункты\n\n| № | Отвечает на | Стоит на |\n|---|---|---|\n" + t + "\n")
     log("ШАГ 2 — customer-path\nПункт GAP: GAP 1 — Как выбрать момент письма\nЗакрыто: GAP 2 — конкуренты пишут в день события\n")
     rec = ("1. **Письмо в день события.** Отвечает на: когда писать. Почему: «пишут в день события» — так делают "
            "конкуренты. Цена: вечер. Первый шаг: выбрать сто клиентов. Откажусь, если ответов меньше 2%.\n")
     nxt = "## Что нужно, чтобы двигаться дальше\nВыгрузка событий.\n\n"
     more = "## А ещё есть идеи\n1. Бухгалтеру\n2. Календарь\n3. Кнопка\n"
     good = "# Сдача\n\n## Что я рекомендую сделать\n" + rec + "\n" + nxt + more + "\n## Служебное\n"
-    svc("| 1 | GAP 1 | GAP 2 |")
     hand("# Сдача\n\n" + nxt + "## Что я рекомендую сделать\n" + rec + "\n## Служебное\n")
     r = run([ce, d])
     expect("усилие: сдача начинается с запроса данных, а не с рекомендации — поймано", r.returncode == 1 and "начинается не с" in r.stdout, r.stdout)
     hand(good)
     r = run([ce, d])
-    expect("усилие: рекомендация отвечает на ключевой пункт и стоит на закрытом, запрос данных следом — проходит", r.returncode == 0, r.stdout)
+    expect("усилие: рекомендация с ответом и причиной проходит без служебной таблицы", r.returncode == 0, r.stdout)
     hand(good.replace("Отвечает на: когда писать. Почему:", "Суть:"))
     r = run([ce, d])
     expect("усилие: рекомендация без «Отвечает на» и «Почему» — плохой вывод, поймано", r.returncode == 1 and "Отвечает на" in r.stdout, r.stdout)
     hand(good)
-    svc("| 1 | GAP 1 | GAP 1 |")
-    r = run([ce, d])
-    expect("усилие: рекомендация стоит на незакрытом пункте — поймано", r.returncode == 1 and "незакрытых" in r.stdout, r.stdout)
-    svc("| 1 | GAP 2 | GAP 2 |")
-    r = run([ce, d])
-    expect("усилие: ключевой пункт без рекомендации — поймано", r.returncode == 1 and "без рекомендации: GAP 1" in r.stdout, r.stdout)
-    svc("| 1 | GAP 1 | GAP 2 |")
     hand(good.replace("1. **Письмо в день события.**", "1. **Запросить выгрузку событий.**"))
     r = run([ce, d])
     expect("усилие: запрос данных рекомендацией №1 — предупреждение", r.returncode == 0 and "начинается с запроса данных" in r.stdout, r.stdout)
-    log("ШАГ 2 — customer-path\nПункт GAP: GAP 1 — Как выбрать момент письма\n"
-        "Закрыто: этап «материалы»; пункты GAP не закрыты — GAP 2 частично покрыт\nЗакрыто: GAP 1 — ход; GAP 2 — не закрыт (D-1)\n")
-    svc("| 1 | GAP 1 | GAP 2 |")
-    r = run([ce, d])
-    expect("усилие: «GAP 2 частично» и «GAP 2 — не закрыт» закрытым не считаются", r.returncode == 1 and "незакрытых пунктах: GAP 2" in r.stdout, r.stdout)
-    log("ШАГ 2 — customer-path\nПункт GAP: GAP 1 — Как выбрать момент письма\nЗакрыто: GAP 1 — ход; GAP 2 — конкуренты пишут в день события\n")
-    hand(good.replace(rec, rec + rec.replace("1. **", "2. **")))
-    svc("| 1 | GAP 1 | GAP 2 |\n| 2 | GAP 1 | GAP 2 |")
-    r = run([ce, d])
-    expect("усилие: у всех рекомендаций одна опора — предупреждение", r.returncode == 0 and "одна и та же опора" in r.stdout, r.stdout)
-    svc("| 1 | GAP 1 | GAP 2 |")
+    hand(good)
     neg = "Почему: в сети различий по отрасли не нашли."
     hand(good.replace("Почему:", neg + " Почему:"))
     r = run([ce, d])
@@ -1131,15 +1111,15 @@ def path_tests(root):
     os.remove(os.path.join(d, "08-service.md"))
     r = run([hs, d])
     sv = open(os.path.join(d, "08-service.md"), encoding="utf-8").read()
-    expect("сдача: служебный файл собран скриптом — путь из лога, пять разделов под заполнение (с «Рекомендации и пункты»)",
-           r.returncode == 0 and "П-1 | GAP 1, 2" in sv and sv.count("— заполнить") == 5
-           and "## Рекомендации и пункты" in sv and "## Источники сдачи" in sv, r.stdout + sv)
+    expect("сдача: служебный файл собран скриптом — путь из лога, четыре раздела под заполнение, таблицы рекомендаций нет",
+           r.returncode == 0 and "П-1 | GAP 1, 2" in sv and sv.count("— заполнить") == 4
+           and "## Рекомендации и пункты" not in sv and "## Источники сдачи" in sv, r.stdout + sv)
     open(os.path.join(d, "08-service.md"), "w", encoding="utf-8").write(sv.replace(
         "## Замечания к системе\n\n— заполнить", "## Замечания к системе\n\nУказатель длинный."))
     r = run([hs, d])
     sv2 = open(os.path.join(d, "08-service.md"), encoding="utf-8").read()
     expect("сдача: заполненный руками раздел сохраняется при пересборке",
-           "Указатель длинный." in sv2 and sv2.count("— заполнить") == 4, sv2)
+           "Указатель длинный." in sv2 and sv2.count("— заполнить") == 3, sv2)
     open(os.path.join(d, "log.md"), "w", encoding="utf-8").write("# Лог\n")
     r = run([cp, d])
     expect("путь: нет раздела «ПУТЬ — ИСХОДЫ» — ошибка", r.returncode == 1 and "ПУТЬ — ИСХОДЫ" in r.stdout, r.stdout)
@@ -1851,6 +1831,33 @@ def review_flow_tests():
         expect("тупик: без удавшейся проверки не требуют невозможного, а требуют «Не закрыто»",
                "route.py review →" not in errs and "Не закрыто" in errs, errs)
 
+        t = new_task("named")
+        step(t, "research-report", "05-answer.md", doc + "\nСпрос вырос на 37% [F-001], см. П-2.\n", "цены", "сроки")
+        before = len(state(t)["steps"])
+        r = run([rt, "review", t, "05-answer.md"])
+        expect("документ на руки: под любым именем без опор и со служебными номерами на проверку не уходит, вызов цел",
+               r.returncode == 1 and "числа 37% нет опоры" in r.stdout and "id источника" in r.stdout
+               and "внутренний номер" in r.stdout and len(state(t)["steps"]) == before, r.stdout)
+        put(t, "05-answer.md", doc)
+        r = run([rt, "review", t, "05-answer.md"])
+        expect("документ на руки: чистый документ под своим именем уходит на проверку",
+               r.returncode == 0 and "review-final.md" in r.stdout, r.stdout)
+        finish(t, "review-final.md", "# Проверка\nАртефакт: 05-answer.md\n" + parts_ok + pad + "\n")
+        put(t, "05-answer.md", doc + "\nПосле проверки дописано: отток 12%.\n")
+        run([rt, "fix", t, "дописал строку про отток после проверки"])
+        r = run([rt, "ready", t])
+        expect("документ на руки: правка после проверки без опоры ловится готовностью",
+               "check_trace.py — ошибки" in r.stdout, r.stdout)
+        r = run([rt, "review", t])
+        expect("документ на руки: и повторную проверку с такой правкой не начать",
+               r.returncode == 1 and "12%" in r.stdout, r.stdout)
+
+        t = new_task("report")
+        step(t, "research-report", "06-research.md", doc + "\nСоседи берут плату: «%s» [F-001].\n" % fact, "цены", "сроки")
+        r = run([os.path.join(HERE, "check_readable.py"), os.path.join(t, "06-research.md"),
+                 "--delivered", "06-research.md"])
+        expect("документ на руки: отчёту с id по его контракту это не ошибка", r.returncode == 0, r.stdout)
+
         t = new_task("flow2")
         step(t, "research-report", "06-research.md", doc, "цены", "сроки")
         run([rt, "review", t, "06-research.md"])
@@ -2016,6 +2023,38 @@ def final_trace_tests(root):
     put("final-trace.md", "")
     r = run([ct, t])
     expect("опоры: документ без единой опоры не проходит вхолостую", r.returncode == 1 and "вхолостую" in r.stdout, r.stdout)
+
+    import csv as _csv
+
+    def read_mark(url, text, *extra):
+        i = run([add, "--task", t, "--kind", "web", "--location", url, "--level", "2", "--pub-date", "2025-01-01",
+                 "--origin", "page"] + list(extra), text).stdout.strip()
+        with open(os.path.join(t, "sources.csv"), encoding="utf-8", newline="") as f:
+            return next(x for x in _csv.DictReader(f) if x["id"] == i)
+
+    body = "Статья про полив комнатных растений зимой. " * 40
+    row = read_mark("https://cut.example.org/a", body + "\npublished_at: x\ntruncated: true\ntotal_chars: 123209\n")
+    expect("прочитано: отметка читалки об обрезке делает источник частичным",
+           row["read"] == "partial" and "обрезан" in row["note"], str(row))
+    row = read_mark("https://cut.example.org/b", body + "\\ntruncated: true\\ntotal_chars: 9\n")
+    expect("прочитано: отметка с переносами, записанными буквами, тоже замечена", row["read"] == "partial", str(row))
+    row = read_mark("https://cut.example.org/c", body + "\ntruncated: false\nthe text was truncated: true story\n")
+    expect("прочитано: полный текст остаётся полным", row["read"] == "full", str(row))
+    row = read_mark("https://doi.org/10.1000/abc", body)
+    expect("прочитано: короткая страница по адресу карточки статьи — только аннотация",
+           row["read"] == "abstract" and "аннотац" in row["note"], str(row))
+    put("final-trace.md", "")
+    put("06-directions.md", "# Документ\nПолив: «Статья про полив комнатных растений зимой» [%s].\n" % row["id"])
+    cq = run([os.path.join(HERE, "check_quotes.py"), t, "06-directions.md"])
+    expect("аннотация: цитата из неё опорой не принимается", cq.returncode == 1 and "только аннотация" in cq.stdout, cq.stdout)
+    r = run([ct, t, "06-directions.md"])
+    expect("аннотация: и в опорах документа на руки тоже", r.returncode == 1 and "вхолостую" in r.stdout, r.stdout)
+    row = read_mark("https://arxiv.org/abs/2501.00001", body + " иначе", "--read", "partial")
+    expect("аннотация: заявленная частичность не делает её опорой", row["read"] == "abstract", str(row))
+    row = read_mark("https://manual.example.org/a", body + " карточка", "--read", "abstract")
+    expect("аннотация: пометка исполнителя принимается", row["read"] == "abstract", str(row))
+    row = read_mark("https://doi.org/10.1000/full", body * 4)
+    expect("прочитано: длинный текст по такому адресу остаётся полным", row["read"] == "full", str(row))
 
     sys.path.insert(0, HERE)
     import add_source as _add

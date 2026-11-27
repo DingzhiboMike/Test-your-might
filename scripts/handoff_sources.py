@@ -25,7 +25,7 @@ HUMAN = ("08-handoff.md", "02e-position.md", "03-backlog.md")
 SKIP = ("log.md", "08-service.md", "08-sources.md") + HUMAN
 REF = re.compile(r"\s*\[(F-\d+(?:\s*[,;]\s*F-\d+)*)\]")
 LEVEL = {"1": "прямая речь", "2": "следы поведения", "3": "отраслевые данные", "4": "вендор"}
-READ = {"full": "целиком", "partial": "частично", "snippet": "фрагмент выдачи", "not-read": "не прочитан"}
+READ = {"full": "целиком", "partial": "частично", "snippet": "фрагмент выдачи", "abstract": "только аннотация", "not-read": "не прочитан"}
 CTX = {"claim": "утверждение команды", "voice": "прямая речь клиента", "data": "данные проекта",
        "result": "результат живой проверки", "system": "материал прошлой задачи", "other": "материал проекта"}
 
@@ -134,9 +134,9 @@ def main():
         out.append("Осталось в разборе: %s." % label(stuck))
     if lost:
         out.append("Нигде не использовано: %s." % label(lost))
-    weak = [i for i in web if reg[i].get("read") in ("snippet", "not-read") or reg[i].get("level") == "4"]
+    weak = [i for i in web if reg[i].get("read") in ("snippet", "abstract", "not-read") or reg[i].get("level") == "4"]
     if weak:
-        out.append("Слабые (фрагмент выдачи, не прочитан или вендор): %s." % label(weak))
+        out.append("Слабые (фрагмент выдачи, только аннотация, не прочитан или вендор): %s." % label(weak))
     open(os.path.join(task, "08-sources.md"), "w", encoding="utf-8").write("\n".join(out) + "\n")
     print("08-sources.md: опор в выводах %d; веб — найдено %d, дошло до сдачи %d" % (len(shown), len(web), len(reached)))
     return 0

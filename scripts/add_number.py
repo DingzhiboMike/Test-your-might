@@ -137,6 +137,8 @@ def main():
         src = sources.get(a.source)
         if not src:
             fail("источника {} нет в sources.csv — сначала add_source.py".format(a.source))
+        if src.get("read") == "abstract":
+            fail("у источника {} прочитана только аннотация — число из неё опорой не будет".format(a.source))
         if src.get("read") == "not-read" or src.get("method") == "summary":
             fail("источник {} не прочитан или есть только пересказ — число из него опорой не будет".format(a.source))
         raw_path = os.path.join(a.task, "sources", "raw", a.source + ".txt")

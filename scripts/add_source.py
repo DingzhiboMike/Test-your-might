@@ -53,7 +53,7 @@ FIELDS = [
 KINDS = {"web", "context", "interview", "from-tasks"}
 LEVELS = {"1", "2", "3", "4"}
 CTX_TYPES = {"claim", "voice", "data", "result", "system", "other"}
-READ = {"full", "partial", "snippet", "not-read"}
+READ = {"full", "partial", "snippet", "abstract", "not-read"}  # abstract — только аннотация: указатель, не опора
 METHODS = {"raw", "summary"}
 STATUSES = {"final", "draft", "outdated", "unknown"}
 DATE_RE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
@@ -91,6 +91,22 @@ def read_docx(path):
                 parts.append("\n")
         paras.append("".join(parts))
     return "\n".join(paras)
+
+
+# Отметка читалки о том, что отдана часть страницы («truncated: true»); переносы в переданном тексте бывают записаны буквами
+CUT_RE = re.compile(r'(?:^|\n|\\n)[ \t]*"?truncated"?[ \t]*:[ \t]*true\b', re.I)
+# Адреса, по которым обычно лежит карточка статьи с аннотацией, а не её текст
+ABSTRACT_URL = re.compile(r"//(?:dx\.)?doi\.org/|arxiv\.org/abs/|papers\.ssrn\.com/|pubmed\.ncbi\.nlm\.nih\.gov/", re.I)
+ABSTRACT_CHARS = 5000  # длиннее — по такому адресу уже сама статья
+
+
+def reading_limit(url, text):
+    """(отметка о чтении, почему) для веб-текста, который нельзя считать прочитанным целиком; («», «») — признаков нет."""
+    if ABSTRACT_URL.search(url) and len(text) < ABSTRACT_CHARS:
+        return "abstract", "похоже на страницу аннотации, а не на статью: опорой не служит"
+    if CUT_RE.search(text):
+        return "partial", "текст обрезан читалкой (truncated: true)"
+    return "", ""
 
 
 def has_text(text):
@@ -431,6 +447,12 @@ def main():
         sys.stderr.write("add_source: внимание — текста меньше 1500 знаков. Проверь, что это не заглушка, "
                          "не аннотация вместо статьи и не «включите JavaScript» (web-protocol.md, 2а). "
                          "Если так — перерегистрируй с --read partial или not-read.\n")
+    mark, why = reading_limit(a.location, text) if a.kind == "web" and a.read != "not-read" else ("", "")
+    # аннотация остаётся аннотацией при любой заявленной полноте; обрезка понижает только «целиком»
+    if mark == "abstract" or (mark and a.read == "full"):
+        a.read = mark
+        a.note = "%s; %s" % (why, a.note) if a.note else why
+        sys.stderr.write("add_source: ВНИМАНИЕ — %s (в реестре: --read %s).\n" % (why, mark))
     if a.method == "summary" and a.read == "full":
         fail("пересказ инструмента чтения не бывает полным чтением: --read partial или snippet")
 

@@ -167,6 +167,14 @@ def final_target(task):
     return target_of(read(os.path.join(task, FINAL)))
 
 
+def take_delivered(argv):
+    """(остальные аргументы, имя после --delivered): так проверкам называют документ на руки до первой проверки."""
+    if "--delivered" not in argv:
+        return list(argv), ""
+    i = argv.index("--delivered")
+    return argv[:i] + argv[i + 2:], argv[i + 1] if i + 1 < len(argv) else ""
+
+
 def blockers(text):
     return list(dict.fromkeys(BLOCKER.findall(text)))
 
