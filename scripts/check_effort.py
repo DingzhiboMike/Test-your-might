@@ -3,7 +3,7 @@
 
   python3 scripts/check_effort.py tasks/<папка>
 
-Перед сдачей типов «гипотезы», «план проверки», «ТЗ на доработку», «исследование»:
+Перед сдачей любой задачи:
 1. Каждый ключевой пункт GAP (и GAP 1), у которого в ТЗ ответ помечен «веб», при «ВЕБ: да» получил хотя бы один
    ход к источнику данных — шаг в логе со строкой «Пункт GAP: GAP k …». Иначе нужна строка лога
    «Без хода: GAP k — <причина>». «Нет данных», «мало данных», «данных не хватает», «экономия», «бюджет», «шагов»
@@ -20,13 +20,12 @@
    в «Что нужно, чтобы двигаться дальше». Если итоговые вердикты (последний из 02d-validation2.md,
    02c-validation.md) все «сузить» или «не держится», в сдаче есть и раздел «Что нужно, чтобы двигаться дальше»
    (запросы данных и дешёвые замены) — после рекомендации, а не вместо неё.
-3. В разделе «А ещё есть идеи» сдачи — не больше ЁМКОСТЬ + 1 идей (строки-пункты); остальные — одной строкой
+3. В разделе «А ещё есть идеи» сдачи — не больше ёмкость + 1 идей (строки-пункты); остальные — одной строкой
    «В очереди: …».
 
-Тип «разбор», «валидация» и «вердикты по проверке» не проверяются: в валидации на каждое утверждение в веб ходит
-сама проверка по сути. Ошибка — код возврата 1. Отчёт: tasks/<папка>/checks/effort.md.
+Ошибка — код возврата 1. Отчёт: tasks/<папка>/checks/effort.md.
 
-Функции capacity, ideas_ordered, final_verdicts, all_narrowed, ideas_required берут check_forecast.py,
+Функции capacity, final_verdicts, all_narrowed берут check_forecast.py,
 check_readable.py и cost_estimate.py.
 """
 import os
@@ -38,7 +37,6 @@ sys.path.insert(0, HERE)
 from check_path import gap_answers, gap_items, web_field  # noqa: E402
 from check_log_sources import SOURCES, STEP, field  # noqa: E402
 
-CHECKED = ("гипотезы", "план проверки", "ТЗ на доработку", "исследование")
 VERDICT = re.compile(r"^\s*Вердикт\s*:\s*(держится на бумаге|сузить|не держится)", re.M | re.I)
 BAD_REASON = re.compile(r"нет данных|данных нет|мало данных|данных не хват|недостаточно данных|эконом|бюджет|шаг",
                         re.I)
@@ -65,15 +63,13 @@ def tz_field(tz, name):
     return m.group(1).strip() if m else ""
 
 
+DEFAULT_CAPACITY = 2
+
+
 def capacity(tz):
-    """ЁМКОСТЬ: N проверок за 2 недели → N; поля нет — None."""
-    m = re.search(r"(\d+)", tz_field(tz, "ЁМКОСТЬ"))
-    return int(m.group(1)) if m else None
-
-
-def ideas_ordered(tz):
-    """Человек заказал новые идеи: РЕЖИМ … «новые идеи: да»."""
-    return bool(re.search(r"новые идеи:\s*да", tz_field(tz, "РЕЖИМ"), re.I))
+    """Сколько проверок за 2 недели человек запустит: «проверок за 2 недели: N» в «РЕШЕНО ВАМИ», иначе 2."""
+    m = re.search(r"проверок за 2 недели\s*[—:-]?\s*(\d+)", tz_field(tz, "РЕШЕНО ВАМИ"))
+    return int(m.group(1)) if m else DEFAULT_CAPACITY
 
 
 def final_verdicts(task):
@@ -90,20 +86,9 @@ def all_narrowed(task):
     return bool(v) and all(x in ("сузить", "не держится") for x in v)
 
 
-def ideas_required(task):
-    """Новые идеи у Нострадамуса: по заказу человека или когда все вердикты «сузить / не держится»."""
-    return ideas_ordered(read(os.path.join(task, "00-tz.md"))) or all_narrowed(task)
-
-
 def outside_required(task):
     """Валидация: оркестратор записал «Вне гипотез: да» — есть версия, в которую не целится ни одна гипотеза человека."""
     return bool(re.search(r"^\s*Вне гипотез\s*:\s*да\b", read(os.path.join(task, "log.md")), re.I | re.M))
-
-
-def output_type(tz):
-    v = tz_field(tz, "ТИП ВЫХОДА").lower()
-    found = [t for t in CHECKED + ("разбор", "валидация", "вердикты по проверке", "карта направлений") if t.lower() in v]
-    return found[0] if len(found) == 1 else None
 
 
 def free_exhausted(task, log):
@@ -112,12 +97,11 @@ def free_exhausted(task, log):
     try:
         import cost_estimate as ce
         tz = read(os.path.join(task, "00-tz.md"))
-        line = ce.tz_field(tz, "ЦЕНА")
-        res, ceil = re.search(r"резерв (\d+)", line), re.search(r"потолок (\d+)", line)
-        if not (res and ceil) or not os.path.exists(os.path.join(task, "trace.jsonl")):
+        ceiling, reserve = ce.limits(tz)
+        if not ceiling or reserve is None or not os.path.exists(os.path.join(task, "trace.jsonl")):
             return False
         n, _, done = ce.spent(task)
-        return int(ceil.group(1)) - n - max(0, int(res.group(1)) - done) <= 0
+        return ceiling - n - max(0, reserve - done) <= 0
     except Exception:
         return False
 
@@ -243,9 +227,6 @@ def link_errors(task, tz, log, recs, warns):
 
 def check(task):
     tz = read(os.path.join(task, "00-tz.md"))
-    kind = output_type(tz)
-    if kind not in CHECKED:
-        return None, [], []
     log = read(os.path.join(task, "log.md"))
     errors, warns = [], []
 
@@ -295,7 +276,7 @@ def check(task):
             if n > cap + 1:
                 errors.append("«%s»: %d идей при ёмкости %d — не больше %d, остальные — строкой «В очереди»"
                               % (MORE, n, cap, cap + 1))
-    return kind, errors, warns
+    return True, errors, warns
 
 
 def main():
@@ -303,10 +284,7 @@ def main():
         sys.stderr.write(__doc__)
         return 2
     task = sys.argv[1].rstrip("/")
-    kind, errors, warns = check(task)
-    if kind is None:
-        print("Тип выхода не из проверяемых: проверять нечего.")
-        return 0
+    checked, errors, warns = check(task)
     os.makedirs(os.path.join(task, "checks"), exist_ok=True)
     out = ["# Мало данных — не выход: " + os.path.basename(task), "", "## Ошибки"]
     out += ["- " + e for e in errors] or ["- нет"]

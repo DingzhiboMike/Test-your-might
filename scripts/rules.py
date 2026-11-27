@@ -15,7 +15,7 @@ id ставится сразу после жирного заголовка ил
 позже, без прогона и регрессии не проходит --check — и CI.
 
 Срабатывание — строка лога «Правило: R-NNN — что изменилось», которую пишет оркестратор, когда правило поменяло его
-решение. Правило без срабатываний за MIN_RUNS прогонов своих типов выхода — кандидат на удаление; удаляет человек:
+решение. Правило без срабатываний за MIN_RUNS прогонов своих частей выхода — кандидат на удаление; удаляет человек:
 строка остаётся в реестре со статусом «удалено» и причиной, id из текста убирается.
 """
 import csv
@@ -26,6 +26,8 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REG = os.path.join("methodology", "rules.csv")
 FIELDS = ["id", "где", "правило", "добавлено", "коммит", "прогон", "регрессия", "статус"]
@@ -35,22 +37,10 @@ ID = re.compile(r"\[R-(\d{3,})\]")
 BOLD_RULE = re.compile(r"^(\s*(?:[-*]|\d+\.)?\s*\*\*[^*\n]{3,160}?\.\*\*)(\s+)(?!\[R-)(\S.*)$")
 AGENTS_SECTIONS = ("## Принципы", "## Правила", "## Правило непрерывного маршрута")
 # Типы выхода, которых касается файл маршрута; ядро и AGENTS.md — всех.
-SCOPE = {
-    "routes/hypotheses.md": ("гипотезы", "план проверки", "ТЗ на доработку"),
-    "routes/rehearsal.md": ("гипотезы", "план проверки", "ТЗ на доработку"),
-    "routes/refinement.md": ("ТЗ на доработку",), "routes/plan.md": ("план проверки",),
-    "routes/directions.md": ("карта направлений",),
-    "routes/forecast.md": ("гипотезы", "план проверки", "ТЗ на доработку", "исследование"),
-    "routes/validation.md": ("валидация",), "routes/research.md": ("исследование",),
-    "routes/results.md": ("вердикты по проверке",), "routes/review.md": ("разбор",),
-    "routes/meaning.md": ("гипотезы", "план проверки", "ТЗ на доработку", "валидация", "исследование"),
-}
-
-
 def files(root):
     o = os.path.join(root, ".claude", "skills", "orchestrator")
     return ["AGENTS.md", os.path.relpath(os.path.join(o, "SKILL.md"), root)] + sorted(
-        os.path.relpath(p, root) for p in glob.glob(os.path.join(o, "routes", "*.md")))
+        os.path.relpath(p, root) for p in glob.glob(os.path.join(o, "parts", "*.md")))
 
 
 def load(root):
@@ -177,21 +167,19 @@ def usage(root):
         task = os.path.dirname(log)
         tz = open(os.path.join(task, "00-tz.md"), encoding="utf-8").read() if os.path.exists(
             os.path.join(task, "00-tz.md")) else ""
-        m = re.search(r"ТИП ВЫХОДА:\s*([^\n]+)", tz)
-        kind = (m.group(1).strip().lower() if m else "")
+        kind = "задача"
         runs[kind] = runs.get(kind, 0) + 1
         for m in re.finditer(r"Правило:\s*\[?(R-\d{3,})", open(log, encoding="utf-8").read()):
             fired[m.group(1)] = fired.get(m.group(1), 0) + 1
-    print("| id | правило | где | срабатываний | прогонов своих типов |\n| --- | --- | --- | --- | --- |")
+    print("| id | правило | где | срабатываний | прогонов своих частей |\n| --- | --- | --- | --- | --- |")
     cand = []
     for r in rows:
-        scope = SCOPE.get(r["где"].replace("orchestrator/", ""), None)
-        n_runs = sum(v for k, v in runs.items() if scope is None or any(t.lower() in k for t in scope))
+        n_runs = sum(runs.values())
         f = fired.get(r["id"], 0)
         print("| %s | %s | %s | %d | %d |" % (r["id"], r["правило"][:60], r["где"], f, n_runs))
         if f == 0 and n_runs >= MIN_RUNS:
             cand.append(r["id"])
-    print("\nКандидаты на удаление (0 срабатываний за %d+ прогонов своих типов): %s" % (MIN_RUNS, ", ".join(cand) or "нет"))
+    print("\nКандидаты на удаление (0 срабатываний за %d+ прогонов своих частей): %s" % (MIN_RUNS, ", ".join(cand) or "нет"))
     return 0
 
 

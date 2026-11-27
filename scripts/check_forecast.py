@@ -16,7 +16,7 @@
    дословно с id («…» [F-id]; что слово действительно есть в источнике, сверяет check_quotes.py) или «новый сбор: …».
    Идея без следствия — пожелание; шаг по полю, которого нет в источнике, — невыполним.
 5. Первая строка «РЕЖИМ:» — «только версии» или «версии и новые идеи» — и она совпадает с условием: новые идеи нужны,
-   если в ТЗ РЕЖИМ «новые идеи: да» или все итоговые вердикты «сузить / не держится» (check_effort.ideas_required).
+   если все итоговые вердикты «сузить / не держится» (check_effort.all_narrowed).
    В режиме «только версии» раздела «НОВЫЕ ИДЕИ» нет, и пункт 4 не проверяется.
 
 6. Тип «валидация» [R-087]: в логе строка «Вне гипотез: да — У-k: <версия>» или «Вне гипотез: нет — <почему>»
@@ -35,7 +35,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_path import gap_items  # noqa: E402
-from check_effort import all_narrowed, ideas_ordered, output_type  # noqa: E402
+from check_effort import all_narrowed  # noqa: E402
 
 OUTSIDE = "Замечено вне ваших гипотез"
 OUTSIDE_LINE = re.compile(r"^\s*Вне гипотез\s*:\s*(да|нет)\b\s*[—-]?\s*(.*)$", re.I | re.M)
@@ -98,15 +98,18 @@ def gap_sections(text):
 def check(task):
     fc = read(os.path.join(task, "02f-forecast.md"))
     tz = read(os.path.join(task, "00-tz.md"))
-    if output_type(tz) == "валидация":
+    outside_mode = re.search(r"^\s*РЕЖИМ\s*:.*вне гипотез", fc, re.M | re.I)
+    # разбор идеи человека: в логе должно быть решение «Вне гипотез», и режим «вне гипотез» сверяется с ним
+    idea = any(os.path.exists(os.path.join(task, f))
+               for f in ("00-hypotheses-in.md", "02b-reinforced.md", "06-validation.md"))
+    if idea or re.search(r"^\s*Вне гипотез\s*:\s*да\b", read(os.path.join(task, "log.md")), re.I | re.M):
         errors, moves = check_outside(task)
         return (None if not fc and not errors else []), errors, moves
     if not fc:
         return None, [], 0
+    if outside_mode:
+        return [], ["режим «вне гипотез» — только при разборе идеи человека"], 0
     errors = []
-    mode0 = re.search(r"^\s*РЕЖИМ\s*:\s*(.*)$", fc, re.M)
-    if mode0 and "вне гипотез" in mode0.group(1).lower():
-        return [], ["режим «вне гипотез» — только в типе «валидация»"], 0
 
     m = re.search(r"^#{0,3}\s*РАМКА\b", fc, re.M)
     if not m:
@@ -151,14 +154,11 @@ def check(task):
     mode = re.search(r"^\s*РЕЖИМ\s*:\s*(.*)$", fc, re.M)
     with_ideas = bool(mode) and "иде" in mode.group(1).lower()
     tz = read(os.path.join(task, "00-tz.md"))
-    need = ideas_ordered(tz) or all_narrowed(task)
+    need = all_narrowed(task)
     if not mode:
         errors.append("нет строки «РЕЖИМ:» — «только версии» или «версии и новые идеи»")
-    elif with_ideas and not need:
-        errors.append("РЕЖИМ: новые идеи не заказаны в ТЗ, а итоговые вердикты не все «сузить / не держится»")
     elif not with_ideas and need:
-        errors.append("РЕЖИМ: «только версии», а новые идеи нужны — %s" % (
-            "заказаны в ТЗ" if ideas_ordered(tz) else "все итоговые вердикты «сузить / не держится»"))
+        errors.append("РЕЖИМ: «только версии», а новые идеи нужны — все итоговые вердикты «сузить / не держится»")
     if not with_ideas:
         if more:
             errors.append("раздел «НОВЫЕ ИДЕИ» в режиме «только версии»")

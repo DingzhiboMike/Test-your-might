@@ -17,7 +17,7 @@
   python3 scripts/add_source.py --task tasks/<папка> --kind interview \
       --location context/interviews/interview-01.md --ctx-type voice --author "Интервью 1, <роль>" --pub-date 2026-08-01
 
-Файлы .docx (транскрипты, документы) скрипт читает сам: текст абзацев и таблиц. PDF — через pdftotext,
+Файлы .docx (транскрипты, документы) скрипт читает сам: текст абзацев и таблиц. PDF со страницами без текста записывается как прочитанный частично, с номерами страниц. PDF — через pdftotext,
 PyMuPDF или pypdf, что найдётся (скан или слайды без текстового слоя отклоняются с подсказкой, как выгрузить страницы
 в картинки). Таблицы .xlsx и презентации .pptx читаются сами. Другой бинарный формат отклоняется с подсказкой:
 сначала конвертируй в текст. Что установлено — python3 scripts/check_env.py.
@@ -98,13 +98,38 @@ def has_text(text):
     return len(re.sub(r"\s", "", text or "")) >= 40
 
 
+MIN_PAGE_LETTERS = 100  # меньше букв на странице — это картинка, скан или подписи диаграммы, а не прочитанный текст
+PDF_GAPS = []           # (страницы без текста, всего страниц) последнего прочитанного PDF
+
+
+def page_ranges(pages):
+    out, i = [], 0
+    while i < len(pages):
+        j = i
+        while j + 1 < len(pages) and pages[j + 1] == pages[j] + 1:
+            j += 1
+        out.append(str(pages[i]) if i == j else "%d–%d" % (pages[i], pages[j]))
+        i = j + 1
+    return ", ".join(out)
+
+
+def note_gaps(text):
+    """Запоминает страницы, с которых текст не извлёкся: такой PDF прочитан не полностью."""
+    pages = text.split("\f")
+    if len(pages) > 1 and not pages[-1].strip():
+        pages = pages[:-1]
+    poor = [n for n, page in enumerate(pages, 1) if sum(c.isalpha() for c in page) < MIN_PAGE_LETTERS]
+    PDF_GAPS[:] = [(poor, len(pages))] if poor else []
+    return text
+
+
 def read_pdf(path):
     """PDF: pdftotext, потом PyMuPDF, потом pypdf. Первый, что дал текст. Нет текстового слоя — понятная ошибка."""
     tried = []
     try:
         out = subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, check=True).stdout.decode("utf-8", "replace")
         if has_text(out):
-            return out
+            return note_gaps(out)
         tried.append("pdftotext: текста нет")
     except Exception:
         tried.append("pdftotext не установлен")
@@ -113,7 +138,7 @@ def read_pdf(path):
         with fitz.open(path) as doc:
             out = "\n\f".join(page.get_text() for page in doc)
         if has_text(out):
-            return out
+            return note_gaps(out)
         tried.append("pymupdf: текста нет")
     except ImportError:
         tried.append("pymupdf не установлен")
@@ -123,7 +148,7 @@ def read_pdf(path):
         from pypdf import PdfReader
         out = "\n\f".join((p.extract_text() or "") for p in PdfReader(path).pages)
         if has_text(out):
-            return out
+            return note_gaps(out)
         tried.append("pypdf: текста нет")
     except ImportError:
         tried.append("pypdf не установлен")
@@ -404,6 +429,16 @@ def main():
     raw_dir = os.path.join(a.task, "sources", "raw")
     os.makedirs(raw_dir, exist_ok=True)
     rows = read_rows(reg)
+
+    if PDF_GAPS:
+        poor, total = PDF_GAPS[0]
+        gap = "PDF: нет текста на стр. %s из %d" % (page_ranges(poor), total)
+        if a.read == "full":
+            a.read = "partial"
+        a.note = "%s; %s" % (gap, a.note) if a.note else gap
+        sys.stderr.write("add_source: ВНИМАНИЕ — %s (картинки, скан или диаграммы): источник записан как прочитанный "
+                         "частично. Прочитать их: python3 scripts/pdf_to_images.py <файл> --out tasks/<папка>/sources/images, "
+                         "расшифровку зарегистрируй отдельным источником с --read partial.\n" % gap)
 
     warn_secrets(text, a.location)
     sha = hashlib.sha256(text.encode("utf-8")).hexdigest()

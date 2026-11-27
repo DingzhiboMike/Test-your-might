@@ -22,18 +22,12 @@
 7. Строка ВЕБ согласована с пометками: «да» — хотя бы у одного пункта есть «веб»; «нет» — ни у одного.
 Эти же проверки идут и в `--plan`.
 8. Только в `--tz`: есть строка ЦЕНА с числом вызовов, резервом и потолком (её печатает scripts/cost_estimate.py).
-9. Только в `--tz`: контекста «много», а уровень «лёгкий» (выбран человеком или назван в запросе) — в ЧТО ПОЛУЧИШЬ
-   есть предупреждение, что на лёгком ключевые находки из материалов могут не дойти до сдачи (слова «лёгк» и «находк»).
-10–11 действуют до строки СОГЛАСОВАНО: это правила показа ТЗ человеку, согласованное ТЗ оркестратор не меняет.
-10. Только в `--tz`, типы «гипотезы», «план проверки», «ТЗ на доработку»: строка ЁМКОСТЬ с числом; если ЗАПРОС просит
-   предложить, придумать, найти лучшие или новые идеи, варианты, ходы, практики или исследовать — в РЕЖИМ
-   «генерация: ширина» и «новые идеи: да», либо в ДОПУЩЕНИЯ строка «ширина не нужна: <причина>».
-11. Только в `--tz`: после ЗАПРОСА идёт ЦЕЛЬ, сразу за ней — ЧТО ПОЛУЧИШЬ (нет ЦЕЛИ — сразу после ЗАПРОСА); её первая строка — словами человека, без слов системы;
-   тип выхода ей не противоречит: «изменения», «что поменять», «как проверить» — не исследование; «без выбора»,
-   «только обзор», «без ставок» — не гипотезы и не план проверки.
-
-12. Только в `--tz`, до СОГЛАСОВАНО, тип «карта направлений»: ЗАПРОС спрашивает, какие ещё бывают варианты или чего мы не
-   знаем, — в РЕЖИМ «разведка поля: да» и «новые идеи: да», либо в ДОПУЩЕНИЯХ «разведка поля не нужна: <причина>».
+9–10 действуют до строки СОГЛАСОВАНО: это правила показа ТЗ человеку, согласованное ТЗ оркестратор не меняет.
+9. Только в `--tz`: верх ТЗ — ЗАПРОС, КАК ПОНЯЛ, TO-BE, ПЛАН, ЦЕНА, РЕШЕНО ВАМИ, ПРОВЕРЬТЕ подряд, ниже строка
+   «СЛУЖЕБНОЕ»; первая строка TO-BE — словами человека, без слов системы; в ПЛАНЕ 3–5 шагов без названий агентов и файлов;
+   составляющих 2–5, по строке; ЗАПРОС — одна строка, КАК ПОНЯЛ — до трёх, в ПРОВЕРЬТЕ — до трёх пунктов или «нет».
+10. Полей прежних форм (РЕЖИМ, ТИР, ЁМКОСТЬ, НАГРУЗКА, ПРЕДМЕТ, ПРОВЕРКА, СОСТАВ, ТИП ВЫХОДА) в ТЗ нет.
+Только в `--tz`, всегда: в РЕШЕНО ВАМИ оба решения человека, после СОГЛАСОВАНО — «да» или «нет».
 
 Нет `01-review.md` — проверять нечего. Есть разбор, но в логе нет раздела «ПУТЬ — ИСХОДЫ» — ошибка: его пишут
 перед сдачей. Код возврата 1 — есть ошибки. Отчёт: tasks/<папка>/checks/path.md.
@@ -41,6 +35,9 @@
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gates  # noqa: E402
 
 OUTCOMES = re.compile(r"закрыт|проверк\w* по сути|запрос\w* данных|D-\d+|жив\w* проверк|снят", re.I)
 ITEM = re.compile(r"(?<![\w-])([ПУ])-(\d+)\b")
@@ -111,9 +108,7 @@ def check_tz(tz, errors):
 def check_decision(tz, errors):
     """Для типов «гипотезы», «план проверки», «ТЗ на доработку» в ТЗ отдельной строкой стоит РЕШЕНИЕ с вариантами:
     по нему консультант расставляет путь, а проверка пути сверяет покрытие вариантов."""
-    kind = re.search(r"^\**ТИП ВЫХОДА\**:?\**[ \t]*(.*)$", tz, re.M)
-    if kind and re.search(r"гипотез|план проверки|ТЗ на доработку", kind.group(1), re.I) \
-            and not re.search(r"^\**РЕШЕНИЕ\**:", tz, re.M):
+    if not re.search(r"^\**РЕШЕНИЕ\**:", tz, re.M):
         errors.append("нет строки РЕШЕНИЕ с вариантами — консультант и проверка пути ждут её (при сокращении ТЗ она остаётся)")
 
 
@@ -121,98 +116,103 @@ def check_price(tz, errors):
     m = re.search(r"^\**ЦЕНА\**:?\**[ \t]*(.*)$", tz, re.M)
     if not m:
         errors.append("нет строки ЦЕНА — человек согласует ТЗ, не видя цены маршрута (scripts/cost_estimate.py)")
-    elif not all(re.search(p, m.group(1)) for p in (r"~\d+", r"резерв \d+", r"потолок \d+")):
-        errors.append("в строке ЦЕНА нет числа вызовов, резерва или потолка — она не из scripts/cost_estimate.py")
+    elif not re.search(r"потолок\s+\d+", m.group(1)):
+        errors.append("в строке ЦЕНА нет потолка вызовов — она не из scripts/cost_estimate.py")
 
 
-def check_light(tz, errors):
-    """Много материалов и лёгкий уровень: человек видит, что ключевые находки могут не дойти до сдачи."""
-    ctx = re.search(r"^\**КОНТЕКСТ\**:?\**[ \t]*(.*)$", tz, re.M)
-    load = re.search(r"^\**НАГРУЗКА\**:?\**[ \t]*(.*)$", tz, re.M)
-    if not (ctx and load and re.search(r"объём:\s*много", ctx.group(1), re.I)
-            and re.search(r"уровень:\s*л[её]гкий", load.group(1), re.I)):
-        return
-    got = re.search(r"^\**ЧТО ПОЛУЧИШЬ\**:?\**[ \t]*(.*(?:\n[ \t]+\S.*)*)", tz, re.M)
-    if not (got and re.search(r"л[её]гк", got.group(1), re.I) and re.search(r"находк", got.group(1), re.I)):
-        errors.append("контекста «много», уровень «лёгкий», а в ЧТО ПОЛУЧИШЬ нет предупреждения, что ключевые находки "
-                      "из материалов на лёгком могут не дойти до сдачи")
-
-
-WIDTH_ASK = re.compile(r"предлож|придума|лучш|нов\w* иде|иде[ийя]\b|вариант|какие (?:ходы|подходы|бывают)|"
-                       r"практик|исследу|исследован|как (?:это )?делают", re.I)
-
-
-def check_width(tz, errors):
-    """Ёмкость режет запускаемое, а не то, что показать: запрос «предложи / лучшие / исследуй» требует ширины."""
-    kind = re.search(r"^\**ТИП ВЫХОДА\**:?\**[ \t]*(.*)$", tz, re.M)
-    if not (kind and re.search(r"гипотез|план проверки|ТЗ на доработку", kind.group(1), re.I)):
-        return
-    cap = re.search(r"^\**ЁМКОСТЬ\**:?\**[ \t]*(.*)$", tz, re.M)
-    if not (cap and re.search(r"\d", cap.group(1))):
-        errors.append("нет строки ЁМКОСТЬ с числом проверок за 2 недели")
-    ask = re.search(r"^\**ЗАПРОС\**:?\**[ \t]*(.*)$", tz, re.M)
-    if not (ask and WIDTH_ASK.search(ask.group(1))):
-        return
-    mode = re.search(r"^\**РЕЖИМ\**:?\**[ \t]*(.*)$", tz, re.M)
-    mode = mode.group(1) if mode else ""
-    wide = re.search(r"генерация:\s*ширина", mode, re.I) and re.search(r"новые идеи:\s*да", mode, re.I)
-    if not wide and not re.search(r"ширина не нужна\s*:\s*\S", tz, re.I):
-        errors.append("ЗАПРОС просит предложить или найти идеи, а в РЕЖИМ нет ширины и новых идей, и в ДОПУЩЕНИЯХ нет "
-                      "причины, почему ширина не нужна (правило — диспетчер, «Ширина и новые идеи»)")
-
-
-UNKNOWN_ASK = re.compile(r"как(?:ие|ой|ая|ое|их)\s+ещ[её]|ещ[её]\s+(?:есть|бывают|можно|сценари|вариант)|"
-                         r"не\s+знаем|мы\s+не\s+знаем|неизвестн|что\s+упускаем|что\s+ещ[её]", re.I)
-
-
-def check_unknown(tz, errors):
-    """Карта направлений на вопрос «какие ещё есть / чего мы не знаем»: нужны разведка поля и новые идеи.
-    Иначе карта пересказывает то, что уже лежит в материалах."""
-    kind = re.search(r"^\**ТИП ВЫХОДА\**:?\**[ \t]*(.*)$", tz, re.M)
-    if not (kind and re.search(r"карта направлений", kind.group(1), re.I)):
-        return
-    ask = re.search(r"^\**ЗАПРОС\**:?\**[ \t]*(.*)$", tz, re.M)
-    if not (ask and UNKNOWN_ASK.search(ask.group(1))):
-        return
-    mode = re.search(r"^\**РЕЖИМ\**:?\**[ \t]*(.*)$", tz, re.M)
-    mode = mode.group(1) if mode else ""
-    ok = re.search(r"разведка поля:\s*да", mode, re.I) and re.search(r"новые идеи:\s*да", mode, re.I)
-    if not ok and not re.search(r"(?:ширина|разведка поля)\s+не\s+нужн\w*\s*:\s*\S", tz, re.I):
-        errors.append("ЗАПРОС про то, какие ещё бывают варианты, тип «карта направлений», а в РЕЖИМ нет «разведка поля: да» "
-                      "и «новые идеи: да», и в ДОПУЩЕНИЯХ нет записи с причиной, почему разведка поля не нужна")
-
-
-FIELD_LINE = re.compile(r"^\**([А-ЯЁ][А-ЯЁ ]{2,}?)\**:", re.M)
+FIELD_LINE = re.compile(r"^\**([А-ЯЁ][А-ЯЁ ]{2,}?|TO-BE)\**:", re.M)
 SYSTEM_WORDS = re.compile(r"гипотез|вердикт|тип\w* выход|\bGAP\b|бэклог|валидац|разведк|маршрут|\bполе\b|поля\b|"
                           r"оркестратор|диспетчер|исполнител|нострадамус|линз", re.I)
-ACTION_WORDS = re.compile(r"изменени|что помен|что менять|как провер|что делать|первый тест|предложени", re.I)
-NO_CHOICE = re.compile(r"без выбора|только обзор|без ставок", re.I)
+
+
+# верх ТЗ — то, что человек читает и решает; всё остальное под строкой «СЛУЖЕБНОЕ»
+TOP = ("ЗАПРОС", "КАК ПОНЯЛ", "TO-BE", "ПЛАН", "ЦЕНА", gates.DECIDED, "ПРОВЕРЬТЕ")
+SERVICE_MARK = re.compile(r"^\**СЛУЖЕБНОЕ\b", re.M)
+GONE = ("СОСТАВ", "ТИП ВЫХОДА", "НАГРУЗКА", "ТИР", "ПРЕДМЕТ", "ЁМКОСТЬ", "РЕЖИМ", "ПРОВЕРКА")
+MAX_ASK, MAX_UNDERSTOOD, MAX_PART = 220, 350, 240  # знаков: верх ТЗ помещается на один экран
+PLAN_WORDS = re.compile(r"оркестратор|диспетчер|исполнител|нострадамус|маршрут|\bGAP\b|\.md\b", re.I)
+
+
+def field_text(tz, name):
+    """Поле целиком: первая строка и строки продолжения с отступом."""
+    m = re.search(r"^\**%s\**:?\**[ \t]*(.*(?:\n[ \t]+\S.*)*)" % re.escape(name), tz, re.M)
+    return m.group(1).strip() if m else ""
 
 
 def check_result(tz, errors):
-    """Что человек получит на руки — сразу после ЦЕЛИ, его словами, и тип выхода ему не противоречит."""
+    """Верх ТЗ, который человек читает и правит: порядок полей, слова человека и длина."""
     fields = [m.group(1).strip() for m in FIELD_LINE.finditer(tz)]
     if "ЗАПРОС" in fields:
         i = fields.index("ЗАПРОС")
-        if "ЦЕЛЬ" in fields:
-            if fields[i + 1:i + 2] != ["ЦЕЛЬ"]:
-                errors.append("ЦЕЛЬ не сразу после ЗАПРОСА")
-            i = fields.index("ЦЕЛЬ")
-        if i + 1 >= len(fields) or fields[i + 1] != "ЧТО ПОЛУЧИШЬ":
-            errors.append("нет ЧТО ПОЛУЧИШЬ сразу после ЦЕЛИ (или ЗАПРОСА, если ЦЕЛИ нет) — порядок: ЗАПРОС, ЦЕЛЬ, ЧТО ПОЛУЧИШЬ")
-    got = re.search(r"^\**ЧТО ПОЛУЧИШЬ\**:?\**[ \t]*(.*)$", tz, re.M)
+        if fields[i:i + len(TOP)] != list(TOP):
+            errors.append("верх ТЗ идёт по порядку: %s (нет поля или порядок другой)" % ", ".join(TOP))
+    got = re.search(r"^\**TO-BE\**:?\**[ \t]*(.*)$", tz, re.M)
     first = re.sub(r"\((?:ответ|черновик)\)", "", got.group(1)).strip() if got else ""
     if got and not first.strip(" —-–."):
-        errors.append("первая строка ЧТО ПОЛУЧИШЬ пустая")
+        errors.append("первая строка TO-BE пустая")
     words = sorted({w.group(0).lower() for w in SYSTEM_WORDS.finditer(first)})
     if words:
-        errors.append("в первой строке ЧТО ПОЛУЧИШЬ слова системы: %s" % ", ".join(words))
-    kind = re.search(r"^\**ТИП ВЫХОДА\**:?\**[ \t]*(.*)$", tz, re.M)
-    kind = kind.group(1).lower() if kind else ""
-    if first and kind.startswith("исследование") and ACTION_WORDS.search(first) and not NO_CHOICE.search(first):
-        errors.append("ЧТО ПОЛУЧИШЬ обещает, что менять или как проверить, а тип выхода — «исследование»")
-    if first and re.match(r"(гипотез|план проверки)", kind) and NO_CHOICE.search(first):
-        errors.append("ЧТО ПОЛУЧИШЬ — без выбора, а тип выхода предполагает, что менять")
+        errors.append("в первой строке TO-BE слова системы: %s" % ", ".join(words))
+    understood = re.search(r"^\**КАК ПОНЯЛ\**:?\**[ \t]*(.*(?:\n[ \t]+\S.*)*)", tz, re.M)
+    if understood and not understood.group(1).strip(" —-–.\n"):
+        errors.append("КАК ПОНЯЛ пустое")
+    plan = re.search(r"^\**ПЛАН\**:?\**[ \t]*(.*(?:\n[ \t]+\S.*)*)", tz, re.M)
+    if plan:
+        steps = re.findall(r"^\s*\d+[.)]\s+\S", plan.group(1), re.M)
+        if not 3 <= len(steps) <= 5:
+            errors.append("в ПЛАНЕ %d пронумерованных шагов, нужно от 3 до 5" % len(steps))
+        extra = sorted({w.group(0).lower() for w in PLAN_WORDS.finditer(plan.group(1))})
+        if extra:
+            errors.append("в ПЛАНЕ слова системы: %s" % ", ".join(extra))
+    check_parts(tz, errors)
+    check_length(tz, errors)
+
+
+def check_parts(tz, errors):
+    """TO-BE раскрыт составляющими — это доска задачи; полей прежних форм в ТЗ нет."""
+    if re.search(r"^\**TO-BE\**:", tz, re.M) and not gates.components(tz):
+        errors.append("в TO-BE нет составляющих: каждая — отдельной строкой с названием и пояснением; по ним строится доска")
+    for old in GONE:
+        if re.search(r"^\**%s\**:" % old, tz, re.M):
+            errors.append("строки %s в ТЗ больше нет — убери" % old)
+
+
+def check_length(tz, errors):
+    """Верх ТЗ короткий: то, что не помещается, идёт под строку «СЛУЖЕБНОЕ»."""
+    ask = field_text(tz, "ЗАПРОС")
+    if len(ask) > MAX_ASK or "\n" in ask:
+        errors.append("ЗАПРОС наверху — одна строка до %d знаков словами человека; целиком — в «ЗАПРОС ЦЕЛИКОМ»" % MAX_ASK)
+    understood = field_text(tz, "КАК ПОНЯЛ")
+    if len(understood) > MAX_UNDERSTOOD or understood.count("\n") > 2:
+        errors.append("КАК ПОНЯЛ длиннее трёх строк (%d знаков)" % MAX_UNDERSTOOD)
+    names = gates.components(tz)
+    if names and not 2 <= len(names) <= 5:
+        errors.append("в TO-BE %d составляющих, нужно от 2 до 5" % len(names))
+    for line in field_text(tz, "TO-BE").split("\n")[1:]:
+        if re.match(r"\s*[—–-]\s", line) and len(line.strip()) > MAX_PART:
+            errors.append("составляющая длиннее одной строки (%d знаков): %s…" % (MAX_PART, line.strip()[:40]))
+    check = field_text(tz, "ПРОВЕРЬТЕ")
+    if re.search(r"^\**ПРОВЕРЬТЕ\**:", tz, re.M):
+        count = len(re.findall(r"^\s*[-—–•]\s+\S", check, re.M))
+        if count > 3:
+            errors.append("в ПРОВЕРЬТЕ %d пунктов — не больше трёх, остальное в ДОПУЩЕНИЯ" % count)
+        elif not count and not re.match(r"нет\b", check, re.I):
+            errors.append("ПРОВЕРЬТЕ: ни пунктов, ни «нет»")
+    if not SERVICE_MARK.search(tz):
+        errors.append("нет строки «СЛУЖЕБНОЕ»: она отделяет то, что читает человек, от того, что нужно системе")
+
+
+def check_human_choices(tz, errors):
+    """План живых тестов и синтетические интервью решает человек: стоят оба, а после согласования — «да» или «нет»."""
+    approved = bool(re.search(r"^\W*СОГЛАСОВАНО", tz, re.M))
+    chosen = gates.decisions(tz)
+    for name in (gates.PLAN_TESTS, gates.SYNTHETIC):
+        if name not in chosen:
+            errors.append("в «%s» нет «%s — ?»: этот вопрос задаётся человеку всегда" % (gates.DECIDED, name))
+        elif approved and chosen[name] == "?":
+            errors.append("ТЗ согласовано, а «%s» не решён человеком: переспроси, сам не выбирай" % name)
+    if chosen.get(gates.PLAN_TESTS) == "нет" and chosen.get(gates.SYNTHETIC) == "да":
+        errors.append("синтетические интервью репетируют скрипт теста и без плана тестов не делаются — уточни у человека")
 
 
 def gap_refs(review):
@@ -308,11 +308,9 @@ def main():
         check_tz(tz, errors)
         check_price(tz, errors)
         check_decision(tz, errors)
-        check_light(tz, errors)
+        check_human_choices(tz, errors)
         if not re.search(r"^\W*СОГЛАСОВАНО", tz, re.M):
-            # ширина и «ЧТО ПОЛУЧИШЬ» — правила показа ТЗ человеку; согласованное ТЗ оркестратор не меняет (R-011)
-            check_width(tz, errors)
-            check_unknown(tz, errors)
+            # правила показа ТЗ человеку; согласованное ТЗ оркестратор не меняет (R-011)
             check_result(tz, errors)
         for e in errors:
             print("ТЗ: " + e)
