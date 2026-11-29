@@ -13,27 +13,20 @@
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 O = os.path.join(ROOT, ".claude", "skills", "orchestrator")
 CHARS_PER_TOKEN = 2.6
-LIMITS = {"core": 15000, "route": 8000, "skill": 15000, "per_type": 33000}
-PER_TYPE = {
-    "разбор": ["routes/review.md", "routes/subject-model.md", "routes/handoff.md"],
-    "гипотезы": ["routes/hypotheses.md", "routes/sources.md", "routes/forecast.md", "routes/meaning.md",
-                 "routes/subject-model.md", "routes/handoff.md"],
-    "гипотезы + пробный прогон": ["routes/hypotheses.md", "routes/rehearsal.md", "routes/sources.md", "routes/forecast.md",
-                                  "routes/meaning.md", "routes/subject-model.md", "routes/handoff.md"],
-    "план проверки": ["routes/hypotheses.md", "routes/plan.md", "routes/rehearsal.md", "routes/sources.md",
-                      "routes/forecast.md", "routes/meaning.md", "routes/subject-model.md", "routes/handoff.md"],
-    "ТЗ на доработку": ["routes/hypotheses.md", "routes/refinement.md", "routes/sources.md", "routes/forecast.md",
-                        "routes/meaning.md", "routes/subject-model.md", "routes/handoff.md"],
-    "валидация": ["routes/validation.md", "routes/sources.md", "routes/meaning.md", "routes/subject-model.md",
-                  "routes/handoff.md"],
-    "исследование": ["routes/research.md", "routes/sources.md", "routes/forecast.md", "routes/meaning.md",
-                     "routes/subject-model.md", "routes/handoff.md"],
-    "вердикты по проверке": ["routes/results.md", "routes/handoff.md"],
-    "карта направлений": ["routes/directions.md", "routes/sources.md", "routes/handoff.md"],
-}
+LIMITS = {"core": 15000, "part": 8000, "skill": 15000, "per_part": 33000}
+# Что оркестратор читает на задачу с одной частью состава: её файл и общие файлы по требованию
+COMMON = ["parts/subject-model.md", "parts/handoff.md"]
+WEB = ["parts/sources.md", "parts/meaning.md"]
+FILES = ("review", "idea-review", "hypotheses", "research", "directions", "briefs", "test-materials", "results")
+PER_PART = {name: ["parts/%s.md" % name, "parts/sources.md", "parts/meaning.md"] + COMMON
+            + (["parts/hypotheses.md"] if name in ("briefs", "test-materials") else [])
+            + (["parts/forecast.md"] if name in ("hypotheses", "research", "briefs", "test-materials") else [])
+            for name in FILES}
 
 
 def tokens(path):
@@ -50,14 +43,14 @@ def main():
     reg = tokens(os.path.join(O, "registry.md"))
     rows.append(("ядро оркестратора", core, LIMITS["core"]))
     rows.append(("указатель реестра", reg, None))
-    for f in sorted(os.listdir(os.path.join(O, "routes"))):
-        rows.append(("routes/" + f, tokens(os.path.join(O, "routes", f)), LIMITS["route"]))
-    for kind, files in PER_TYPE.items():
+    for f in sorted(os.listdir(os.path.join(O, "parts"))):
+        rows.append(("parts/" + f, tokens(os.path.join(O, "parts", f)), LIMITS["part"]))
+    for part, files in PER_PART.items():
         missing = [f for f in files if not os.path.exists(os.path.join(O, f))]
         if missing:
-            errors.append("нет файлов маршрута: " + ", ".join(missing))
-        rows.append(("оркестратор на тип «%s»" % kind, core + reg + sum(tokens(os.path.join(O, f)) for f in files),
-                     LIMITS["per_type"]))
+            errors.append("нет файлов части: " + ", ".join(missing))
+        rows.append(("оркестратор со справкой «%s»" % part, core + reg + sum(tokens(os.path.join(O, f)) for f in files),
+                     LIMITS["per_part"]))
     skills = os.path.join(ROOT, ".claude", "skills")
     for s in sorted(os.listdir(skills)):
         p = os.path.join(skills, s, "SKILL.md")

@@ -56,7 +56,7 @@ def usage(path, since=None, main_only=False):
     """Расход по транскрипту. since — учитывать ответы не раньше этого времени; main_only — без побочных веток."""
     seen, tot, models = set(), dict.fromkeys(KEYS, 0), Counter()
     first = last = None
-    first_text = ""
+    first_text, biggest = "", 0
     for d in read_jsonl(path):
         if main_only and d.get("isSidechain"):
             continue
@@ -76,6 +76,8 @@ def usage(path, since=None, main_only=False):
         if not u or mid in seen:
             continue
         seen.add(mid)
+        biggest = max(biggest, sum(int(u.get(k) or 0) for k in
+                                   ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")))
         tot["in"] += int(u.get("input_tokens") or 0)
         tot["cache_write"] += int(u.get("cache_creation_input_tokens") or 0)
         tot["cache_read"] += int(u.get("cache_read_input_tokens") or 0)
@@ -84,6 +86,7 @@ def usage(path, since=None, main_only=False):
             models[m["model"]] += 1
     rec = dict(tot)
     rec["responses"] = len(seen)
+    rec["max_context"] = biggest
     rec["model"] = models.most_common(1)[0][0] if models else ""
     rec["models"] = sorted(models)
     rec["sec"] = round(last - first) if first is not None and last is not None else 0

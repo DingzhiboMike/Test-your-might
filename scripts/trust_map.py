@@ -38,7 +38,7 @@ def main():
     out = ["СЧЁТ ОПОР (считает scripts/trust_map.py)", ""]
 
     if reg:
-        used = [r for r in reg.values() if r.get("read") != "not-read"]
+        used = [r for r in reg.values() if r.get("read") not in ("not-read", "abstract")]
         roots = {root_of(r["id"], reg) for r in used}
         kinds = Counter(r["kind"] + (" · уровень " + r["level"] if r.get("level") else "") for r in used)
         ctx = Counter(r["ctx_type"] for r in used if r.get("ctx_type"))

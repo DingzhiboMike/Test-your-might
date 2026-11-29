@@ -7,12 +7,11 @@
 `route.py ready`), «Маршрут» (шаги из state.json), «Расход» (`trace_summary.py --save`), «Запросы данных» (блоки
 D-N из лога), «Числа» (numbers.csv), «Смысл, аудит и опоры» (строки «Смысл:» лога, `audit_sample.py --check`,
 сводка `checks/quotes.md`), «Источники из запроса» (строка ТЗ «обязательные источники» против реестра `sources.csv`:
-скрипт считает веб-строки реестра, а какие это источники — видно по реестру). Пять разделов требуют суждения и остаются за оркестратором: «Обещанное и полученное», «Рекомендации и пункты»,
-«Что профиль не покрыл», «Перенесено в контекст», «Замечания к системе»: если они уже заполнены в существующем
+скрипт считает веб-строки реестра, а какие это источники — видно по реестру). Четыре раздела требуют суждения и остаются за оркестратором: «Обещанное и полученное»,
+«Что не покрыто», «Перенесено в контекст», «Замечания к системе»: если они уже заполнены в существующем
 `08-service.md`, скрипт их сохраняет, иначе ставит заглушку «— заполнить». Печатает, сколько заглушек осталось.
 Первым зовёт `handoff_sources.py`: id источников в текстах для человека становятся именами, ссылки и счёт веба —
-в `08-sources.md`. Раздел «Рекомендации и пункты» (какой пункт GAP закрывает каждая рекомендация и на каких закрытых
-стоит, его сверяет `check_effort.py`) — тоже за оркестратором.
+в `08-sources.md`.
 Повторный запуск безопасен: механические разделы пересобираются, заполненные руками не трогаются.
 """
 import csv
@@ -22,7 +21,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MANUAL = ("Обещанное и полученное", "Рекомендации и пункты", "Что профиль не покрыл", "Перенесено в контекст", "Замечания к системе")
+MANUAL = ("Обещанное и полученное", "Что не покрыто", "Перенесено в контекст", "Замечания к системе")
 FATE = "Судьба находок"
 STUB = "— заполнить"
 
@@ -109,18 +108,12 @@ def numbers(task):
 
 def meaning_audit(task, log):
     parts = ["Смысл: " + x.split(":", 1)[1].strip() for x in re.findall(r"^Смысл:.*$", log, re.M)] or ["проверка смысла не шла"]
-    sys.path.insert(0, HERE)
-    import profile_lib
-    level = profile_lib.load(task)["validation"] if profile_lib.has_profile(task) else "full"
-    if level == "web" and not os.path.exists(os.path.join(task, "audit-plan.md")):
-        parts.append("Аудит: выборка из трёх мест не проводилась (validation=web); строит её "
-                     "`audit_sample.py --lite`, один вызов проверки смысла из резерва")
-    elif level not in ("full", "web"):
-        parts.append("Аудит: не входит в профиль (validation=%s)" % level)
+    if not os.path.exists(os.path.join(task, "audit-plan.md")):
+        parts.append("Аудит: выборка из трёх мест не проводилась; строит её `audit_sample.py --lite`, один вызов "
+                     "проверки смысла из запаса")
     else:
         code, out = run("audit_sample.py", task, "--check")
         parts.append("Аудит: " + (out.splitlines()[-1] if out else ("нет плана" if code else "—")))
-        parts += [l for l in (out or "").splitlines() if l.startswith(("Человеку:", "аудит: проверка смысла шла"))]
     q = read(os.path.join(task, "checks", "quotes.md"))
     first = next((l.strip("# ").strip() for l in q.splitlines() if l.strip()), "")
     parts.append("Опоры: " + (first or "checks/quotes.md нет"))
@@ -144,7 +137,7 @@ def source_coverage(task):
     n = re.search(r"\d+", asked)
     line = "Названо: %s. В реестре веб-источников: %d." % (asked, len(web))
     if n and len(web) < int(n.group()):
-        line += " Не добрано: названо не меньше %s, в реестре %d — написать в «Что профиль не покрыл»." % (n.group(), len(web))
+        line += " Не добрано: названо не меньше %s, в реестре %d — написать в «Что не покрыто»." % (n.group(), len(web))
     return line
 
 

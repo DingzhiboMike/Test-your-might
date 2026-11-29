@@ -4,15 +4,17 @@
   python3 scripts/route.py init   tasks/<папка>                        # перед первым шагом: state.json из ТЗ
   python3 scripts/route.py start  tasks/<папка> <роль> <артефакт> [--allow <маска> …]   # перед вызовом
   python3 scripts/route.py done   tasks/<папка> [<номер шага>]          # после вызова: периметр, проверки, расход
-  python3 scripts/route.py next   tasks/<папка>                         # обязательные шаги впереди и остаток бюджета
+  python3 scripts/route.py next   tasks/<папка>                         # доска, состояние финальной проверки и остаток до потолка
   python3 scripts/route.py ready  tasks/<папка>                         # готовность: артефакты и проверки типа
   python3 scripts/route.py status tasks/<папка>                         # продолжение после обрыва
+  python3 scripts/route.py start  tasks/<папка> <роль> <артефакт> --fills "<составляющая>" --expects "<чего ждём>"
+                                  [--fills "<ещё составляющая>" --expects "<чего ждём>" …]
+  python3 scripts/route.py review tasks/<папка> <проверяемый документ>   # финальная проверка: имя файла задаёт скрипт, не больше двух
+  python3 scripts/route.py fix    tasks/<папка> "<что исправлено>"       # правка оркестратора по проверке: запись без вызова
   python3 scripts/route.py retry  tasks/<папка>                         # перезапрос: заново открыть последний шаг с ошибками (та же роль и артефакт)
   python3 scripts/route.py waive  tasks/<папка> <номер шага> <причина>   # принять упавший шаг с оговоркой (причина видна в готовности)
   python3 scripts/route.py recheck tasks/<папка> <номер шага> <что поправлено>   # перепроверить упавший шаг после правки
                                                                         # оркестратора, без нового шага и без исполнителя
-  python3 scripts/route.py profile tasks/<папка> generation=wide evidence=links validation=logic data=public ceiling="8 вызовов, sonnet"
-                                                                        # профиль прогона (выбирает оркестратор по ТЗ; нет профиля — всё строго, как в v1)
 
 state.json пишет только этот скрипт. Шаг — роль, артефакт (имя или маска для пачки), хэши всех файлов задачи до
 вызова. `done` сверяет хэши после: изменилось что-то кроме артефакта, масок --allow и служебного (log.md,
@@ -24,7 +26,7 @@ state.json пишет только этот скрипт. Шаг — роль, �
 Пока шаг идёт, хук записи пускает подагента только в артефакт и маски этого шага; хук остановки подагента
 прогоняет check_step и один раз возвращает исполнителю ошибки, чтобы он исправил артефакт сам (не для пачек).
 
-Обязательные шаги и артефакты готовности — по типу выхода (REQUIRED). Решения, какой источник звать, остаются
+Обязательного списка шагов нет: задачу ведут доска и финальная проверка (scripts/gates.py): --fills и --expects у start, route.py review и fix. Решения, какой источник звать, остаются
 за оркестратором: скрипт проверяет только допустимость и полноту. Код возврата 1 — ошибки.
 """
 import csv
@@ -33,14 +35,15 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from check_effort import ideas_required, outside_required, output_type, tz_field  # noqa: E402
-import profile_lib  # noqa: E402
+from check_effort import tz_field  # noqa: E402
+import gates  # noqa: E402
 
 STATE = "state.json"
 OS_JUNK = (".DS_Store", "Thumbs.db", "desktop.ini")  # служебные файлы ОС: не артефакты и не нарушение периметра
@@ -48,76 +51,31 @@ SERVICE = ("log.md", "state.json", "state.json.tmp", "trace.jsonl", "trace.jsonl
            "trace-main.json.tmp", "sources.csv", "numbers.csv", "sources/*", "sources/*/*", "checks/*", "map/*",
            "00m-model.md", "00m-model.json", "00i-impact.md", "00d-map.md")
 
-# Обязательные шаги по типу выхода: (роль, артефакт, условие). Условие: None — всегда; "ideas" — если новые идеи
-# нужны (check_effort.ideas_required); "outside" — валидация, в логе «Вне гипотез: да» (R-087);
-# "rehearsal" — если в РЕЖИМЕ «пробный прогон: да»; "tests" — в реестре не меньше TESTS_MIN отчётов о тестах
-# (ctx_type=result) и прогон не одиночный; "audit" — профиль audit=on (аудит находок до генерации).
-# "field" — в РЕЖИМЕ «разведка поля: да» (field-scan до консультанта; в одиночном проходе остаётся отдельным шагом).
-AUDIT = ("meaning-review", "audit.md", None)  # выборочный аудит итоговых артефактов (audit_sample.py)
-TAIL_IDEAS = [("nostradamus", "02f-forecast.md", None), ("hypothesis-validator", "02g-ideas-check.md", "ideas")]
-TESTS_MIN = 3
-FIELD = [("field-scan", "src-field.md", "field")]  # разведка поля — до консультанта
-PRE_GEN = [("experiment-review", "src-experiments.md", "tests"), ("hypothesis-validator", "00a-audit.md", "audit")]
-REQUIRED = {
-    "разбор": [("b2b-consultant", "01-review.md", None)],
-    "гипотезы": FIELD + [("b2b-consultant", "01-review.md", None)] + PRE_GEN + [("hypothesis-generator", "02-hypotheses.md", None),
-                 ("hypothesis-validator", "02c-validation.md", None),
-                 ("meaning-review", "review-02c-validation.md", None)] + TAIL_IDEAS +
-                [("b2b-consultant", "02e-position.md", None), ("project-analyst", "03-backlog.md", None),
-                 ("synthetic-interviews", "03c-rehearsal.md", "rehearsal"), AUDIT],
-    "план проверки": FIELD + [("b2b-consultant", "01-review.md", None)] + PRE_GEN + [("hypothesis-generator", "02-hypotheses.md", None),
-                      ("hypothesis-validator", "02c-validation.md", None),
-                      ("meaning-review", "review-02c-validation.md", None)] + TAIL_IDEAS +
-                     [("project-analyst", "03-plan.md", None), ("test-kit", "03b-test-kit.md", None),
-                      ("synthetic-interviews", "03c-rehearsal.md", "rehearsal"), AUDIT],
-    "ТЗ на доработку": FIELD + [("b2b-consultant", "01-review.md", None)] + PRE_GEN + [("hypothesis-generator", "02-hypotheses.md", None),
-                        ("hypothesis-validator", "02c-validation.md", None),
-                        ("meaning-review", "review-02c-validation.md", None)] + TAIL_IDEAS +
-                       [("b2b-consultant", "02e-position.md", None), ("brief-writer", "07a-analyst.md", None),
-                        ("brief-writer", "07b-editor.md", None), ("brief-writer", "07c-decisions.md", None), AUDIT],
-    "валидация": [("b2b-consultant", "01-review.md", None), ("hypothesis-validator", "02c-validation.md", None),
-                  ("meaning-review", "review-02c-validation.md", None),
-                  ("hypothesis-generator", "02b-reinforced.md", None), ("project-analyst", "03-plan.md", None),
-                  ("nostradamus", "02f-forecast.md", "outside"), ("hypothesis-validator", "02g-ideas-check.md", "outside"),
-                  ("research-report", "06-validation.md", None),
-                  ("meaning-review", "review-06-validation.md", None), AUDIT],
-    "исследование": FIELD + [("b2b-consultant", "01-review.md", None)] + TAIL_IDEAS +
-                    [("research-report", "06-research.md", None), ("meaning-review", "review-06-research.md", None),
-                     AUDIT],
-    "вердикты по проверке": [("results-reviewer", "04-results.md", None)],
-    # новые идеи после длинного списка — только если заказаны («новые идеи: да»): карта «какие ещё есть» без них
-    # перекладывает то, что нашла разведка поля; идеи идут консультанту до свода карты
-    "карта направлений": FIELD + [("b2b-consultant", "01-review.md", None), ("hypothesis-generator", "02-long-list.md", None),
-                          ("nostradamus", "02f-forecast.md", "ideas"),
-                          ("hypothesis-validator", "02g-ideas-check.md", "ideas"),
-                          ("b2b-consultant", "06-directions.md", None),
-                          # проверка смысла карты и выборочный аудит — только при validation=full (строгий уровень)
-                          ("meaning-review", "review-06-directions.md", None), AUDIT],
-}
-# Проверки готовности по типу: скрипт и аргументы после папки задачи.
-READY_CHECKS = {
-    "разбор": [("check_path.py", ["--plan"])],
-    "гипотезы": [("check_path.py", []), ("check_log_sources.py", []), ("check_forecast.py", []),
-                 ("check_ideas.py", []), ("check_readable.py", []), ("check_effort.py", []),
-                 ("check_rehearsal.py", [])],
-    "план проверки": [("check_path.py", []), ("check_log_sources.py", []), ("check_forecast.py", []),
-                      ("check_ideas.py", []), ("check_effort.py", []), ("check_rehearsal.py", [])],
-    "ТЗ на доработку": [("check_path.py", []), ("check_log_sources.py", []), ("check_forecast.py", []),
-                        ("check_ideas.py", []), ("check_readable.py", []), ("check_effort.py", [])],
-    "валидация": [("check_path.py", []), ("check_log_sources.py", []), ("check_forecast.py", []),
-                  ("check_ideas.py", []), ("check_readable.py", [])],
-    "карта направлений": [("check_path.py", []), ("check_long_list.py", []), ("check_forecast.py", []),
-                          ("check_ideas.py", []), ("check_readable.py", [])],
-    "исследование": [("check_path.py", []), ("check_log_sources.py", []), ("check_forecast.py", []),
-                     ("check_ideas.py", []), ("check_effort.py", [])],
-    "вердикты по проверке": [],
-}
+# Обязательного списка шагов нет: следующий шаг выбирается по доске (scripts/gates.py).
+# Проверки готовности включаются по тому, что появилось в папке задачи: (скрипт, аргументы, артефакты; пусто — всегда)
+READY_BY_ARTIFACT = [
+    ("check_path.py", [], ("01-review.md",)),
+    ("check_log_sources.py", [], ("02-hypotheses.md",)),
+    ("check_long_list.py", [], ("02-long-list.md",)),
+    ("check_forecast.py", [], ("02f-forecast.md",)),
+    ("check_ideas.py", [], ("02g-ideas-check.md",)),
+    ("check_effort.py", [], ()),
+    ("check_trace.py", [], ("06-directions.md", "06-validation.md", "06-research.md", "08-handoff.md", "review-final.md")),
+    ("check_readable.py", [], ("02e-position.md", "03-backlog.md", "06-validation.md", "06-research.md",
+                               "06-directions.md", "07a-analyst.md", "08-handoff.md", "review-final.md")),
+    ("check_rehearsal.py", [], ("03c-rehearsal.md",)),
+    ("audit_sample.py", ["--check"], ("audit-plan.md",)),
+]
+
+
+def ready_checks(task):
+    return [(script, args) for script, args, need in READY_BY_ARTIFACT
+            if not need or any(os.path.exists(os.path.join(task, f)) for f in need)]
+
+
 COMMON_CHECKS = [("check_quotes.py", []), ("check_private.py", []), ("check_concrete.py", []),
                  ("check_refute.py", []),  # refute: опровержение из другого источника, если есть 02c/02d
-                 ("check_process.py", [])]  # process: форма гипотез при «ПРЕДМЕТ: процесс»; concrete: «нет данных» и тупики сдачи
-for _kind in ("гипотезы", "план проверки", "ТЗ на доработку", "валидация", "исследование", "карта направлений"):
-    READY_CHECKS[_kind].append(("audit_sample.py", ["--check"]))
-
+                 ("check_process.py", [])]  # process: форма гипотез при «О ПРОЦЕССЕ: да»; concrete: «нет данных» и тупики сдачи
 
 def read(path):
     try:
@@ -206,108 +164,19 @@ def tests_in_context(task):
         return 0
 
 
-def modes(tz):
-    mode = tz_field(tz, "РЕЖИМ")
-    return {"rehearsal": bool(re.search(r"пробный прогон:\s*да", mode)),
-            "field": bool(re.search(r"разведка поля:\s*да", mode))}
-
-
-PROFILED = ("гипотезы", "план проверки", "ТЗ на доработку", "валидация", "исследование", "карта направлений")
-
-
-def profile_keeps(prof, role, art):
-    """Какие обязательные шаги остаются при профиле. validation: none — без проверки по сути и всего, что после неё;
-    logic/web — проверка по сути; full — ещё проверка смысла и аудит. generation: narrow — без Нострадамуса и отсева идей."""
-    val, gen = prof["validation"], prof["generation"]
-    forecast = prof.get("forecast", "on") == "on"
-    if role == "meaning-review" and val != "full":
-        return False
-    if role == "hypothesis-validator" and art == "02c-validation.md" and val == "none":
-        return False
-    if role == "nostradamus" or art == "02g-ideas-check.md":
-        return gen != "narrow" and forecast
-    return True
-
-
-def required(task):
-    tz = read(os.path.join(task, "00-tz.md"))
-    kind = output_type(tz)
-    out = []
-    prof = profile_lib.load(task)
-    for role, art, cond in REQUIRED.get(kind, []):
-        if kind in PROFILED and not profile_keeps(prof, role, art):
-            continue
-        if cond == "ideas" and not ideas_required(task):
-            continue
-        if cond == "outside" and not outside_required(task):
-            continue
-        if cond == "rehearsal" and not modes(tz)["rehearsal"]:
-            continue
-        if cond == "field" and not modes(tz)["field"]:
-            continue
-        if cond == "tests" and (prof.get("run") == "solo" or tests_in_context(task) < TESTS_MIN):
-            continue
-        if cond == "audit" and (prof.get("run") == "solo" or prof.get("audit") != "on"):
-            continue
-        out.append((role, art))
-    if kind == "гипотезы" and prof.get("run") == "solo":
-        out = [(r if r == "field-scan" else "light-run", art) for r, art in out]  # один агент пишет все артефакты типа, кроме разведки поля
-    return kind, out
-
-
 def cmd_init(task):
     tz = read(os.path.join(task, "00-tz.md"))
     if not re.search(r"^\W*СОГЛАСОВАНО", tz, re.M):
-        print("Маршрут не заведён: в 00-tz.md нет строки СОГЛАСОВАНО.")
+        print("Шаги не заведены: в 00-tz.md нет строки СОГЛАСОВАНО.")
         return 1
-    kind = output_type(tz)
-    if kind is None:
-        print("Маршрут не заведён: в ТЗ не выбран ТИП ВЫХОДА.")
+    names = gates.components(tz)
+    if not names:
+        print("Шаги не заведены: в TO-BE нет составляющих — по ним строится доска. Пересобери ТЗ у диспетчера.")
         return 1
-    st = load(task) or {"type": kind, "created": round(time.time()), "steps": []}
-    st["type"] = kind
+    st = load(task) or {"type": "задача", "created": round(time.time()), "steps": []}
     st["price"] = tz_field(tz, "ЦЕНА")
     save(task, st)
-    print("Маршрут: %s, шагов записано %d." % (kind, len(st["steps"])))
-    return 0
-
-
-def cmd_profile(task, kv):
-    st = load(task)
-    if st is None:
-        print("Нет state.json: сначала python3 scripts/route.py init %s" % task)
-        return 1
-    prof = dict(st.get("profile") or {})
-    pairs = []
-    for item in kv:
-        if "=" not in item:
-            print("Ожидается ключ=значение: %s" % item)
-            return 2
-        pairs.append(item.split("=", 1))
-    # level=… задаёт набор параметров; остальные ключи в той же команде его уточняют
-    for k, v in pairs:
-        if k == "level":
-            if v not in profile_lib.LEVELS:
-                print("Параметр level: допустимо %s" % ", ".join(profile_lib.LEVELS))
-                return 2
-            prof.update(profile_lib.preset(v))
-            prof["level"] = v
-    for k, v in pairs:
-        if k == "level":
-            continue
-        if k not in profile_lib.KEYS:
-            print("Неизвестный параметр профиля: %s (есть: %s)" % (k, ", ".join(profile_lib.KEYS)))
-            return 2
-        v = profile_lib.ALIASES.get(k, {}).get(v, v)
-        if k in profile_lib.CHOICES and v not in profile_lib.CHOICES[k]:
-            print("Параметр %s: допустимо %s" % (k, ", ".join(profile_lib.CHOICES[k])))
-            return 2
-        prof[k] = v
-    if kv:
-        st["profile"] = prof
-        save(task, st)
-    cur = profile_lib.load(task)
-    print("Профиль: " + "; ".join("%s=%s" % (k, cur[k]) for k in profile_lib.KEYS))
+    print("Задача заведена: составляющих на доске %d, шагов записано %d." % (len(names), len(st["steps"])))
     return 0
 
 
@@ -326,7 +195,11 @@ def cmd_retry(task):
         print("Нет шага с ошибками: перезапрашивать нечего.")
         return 1
     last = failed[-1]
-    return cmd_start(task, last["role"], last["artifact"], last.get("allow", []))
+    # то же место и то же ожидание: перезапрос не новый шаг по смыслу
+    if last["artifact"] in gates.FINALS:
+        return cmd_review(task, gates.final_target(task) or last.get("target", ""))
+    return cmd_start(task, last["role"], last["artifact"], last.get("allow", []),
+                     [(x["fills"], x["expects"]) for x in gates.parts(last)])
 
 
 def cmd_waive(task, n, reason):
@@ -362,6 +235,9 @@ def cmd_recheck(task, n, what):
     if step is None or step.get("status") != "failed" or superseded(st, step):
         print("Шага %d с ошибками нет (или он уже снят перезапросом / waive)." % n)
         return 1
+    if step["artifact"] in gates.FINALS:
+        print("Проверку выводов не автором оркестратор не правит и не перепроверяет — только route.py retry.")
+        return 1
     if step.get("errors"):
         print("У шага %d ошибка периметра (%s): перепроверка её не снимает — route.py retry или waive."
               % (n, "; ".join(step["errors"])))
@@ -388,14 +264,131 @@ def cmd_recheck(task, n, what):
     return 0
 
 
-def cmd_start(task, role, artifact, allow):
+def in_task(task, path):
+    """Путь артефакта внутри папки задачи: (имя относительно неё, ошибка). Исполнителю разрешают писать именно его,
+    а периметр сверяет имя внутри папки — полный путь, принятый как есть, не дал бы записать файл."""
+    p = path.replace(os.sep, "/")
+    own = os.path.basename(os.path.abspath(task))
+    folder = re.search(r"(?:^|/)tasks/([^/]+)/", p)
+    if folder:
+        if folder.group(1) != own:
+            return None, "«%s» — папка другой задачи: артефакт и маски шага лежат в tasks/%s" % (path, own)
+        p = p[folder.end():]
+    elif os.path.isabs(p):
+        p = os.path.relpath(p, os.path.abspath(task)).replace(os.sep, "/")
+    while p.startswith("./"):
+        p = p[2:]
+    if not p or p == ".." or p.startswith(("../", "/")) or "/../" in p:
+        return None, "«%s» — не файл внутри папки задачи: передай имя относительно неё" % path
+    return p, ""
+
+
+def document_errors(task, rel):
+    """Опоры и читаемость документа на руки, каким бы ни было его имя: вывод тех проверок, что нашли ошибки."""
+    out = []
+    for args in (["check_trace.py", task, rel], ["check_readable.py", os.path.join(task, rel)]):
+        r = subprocess.run([sys.executable, os.path.join(HERE, args[0])] + args[1:] + ["--delivered", rel],
+                           capture_output=True, text=True)
+        if r.returncode:
+            out.append("== %s\n%s" % (args[0], r.stdout.strip()))
+    return out
+
+
+def cmd_review(task, target):
+    """Финальная проверка не автором: первая или узкая повторная. Имя файла, а значит и число кругов, задаёт скрипт."""
     st = load(task)
     if st is None:
         print("Нет state.json: сначала python3 scripts/route.py init %s" % task)
         return 1
+    if running(st):
+        print("Шаг %d ещё идёт: сначала route.py done." % running(st)[0]["n"])
+        return 1
+    name, problem = gates.next_review(st)
+    if problem:
+        print("Проверка не начата: " + problem)
+        return 1
+    if name == gates.FINAL:
+        rel, problem = in_task(task, target or "")
+        if problem or not os.path.exists(os.path.join(task, rel or "")):
+            print("Проверка не начата: " + (problem or "документа %s в папке задачи нет" % target))
+            return 1
+    else:
+        rel = gates.final_target(task)
+    # документ на руки проверяют скрипты до вызова проверяющего: правка после проверки стоила бы круга
+    failed = document_errors(task, rel)
+    if failed:
+        print("Проверка не начата, вызов не потрачен: документ на руки %s не проходит проверки скриптов." % rel)
+        print("\n".join(failed))
+        return 1
+    os.makedirs(os.path.join(task, "checks"), exist_ok=True)
+    if name == gates.FINAL:
+        shutil.copyfile(os.path.join(task, rel), os.path.join(task, gates.CHECKED_COPY))
+    else:  # пишется до снимка папки: это вход проверяющего, а не изменение его шага
+        with open(os.path.join(task, gates.RECHECK_LIST), "w", encoding="utf-8") as f:
+            f.write(gates.recheck_list(task))
     n = len(st["steps"]) + 1
-    st["steps"].append({"n": n, "role": role, "artifact": artifact, "allow": allow, "status": "running",
-                        "started": round(time.time()), "before": snapshot(task)})
+    st["steps"].append({"n": n, "role": gates.REVIEWER, "artifact": name, "allow": [], "status": "running",
+                        "started": round(time.time()), "before": snapshot(task), "target": rel,
+                        "parts": [{"fills": "проверка", "expects": ["проверка не автором документа " + rel]}]})
+    save(task, st)
+    print("Шаг %d: %s → %s (документ %s); --since %d" % (n, gates.REVIEWER, name, rel, st["steps"][-1]["started"]))
+    if name == gates.FINAL:
+        names = gates.components(read(os.path.join(task, "00-tz.md")))
+        print("Проверяющему: режим «перед сдачей»; по каждой части строка ЧАСТЬ: %s. Дай ему «КОГДА ЗАПОЛНЕНО» из разбора."
+              % "; ".join(names))
+    else:
+        print("Проверяющему: режим «повторная», вход — %s, а не весь документ." % gates.RECHECK_LIST)
+    return 0
+
+
+def cmd_fix(task, what):
+    """Правка оркестратора по проверке: записывается, чтобы было видно, что после проверки менялось. Вызова не стоит."""
+    st = load(task)
+    if st is None or 1 not in gates.done_reviews(st):
+        print("Исправление записывают после удавшейся финальной проверки (route.py review).")
+        return 1
+    if len(what.strip()) < 15:
+        print("Опиши правку (не короче 15 знаков): что поправлено.")
+        return 2
+    target = gates.final_target(task)
+    n = len(st["steps"]) + 1
+    st["steps"].append({"n": n, "role": "orchestrator", "artifact": target, "allow": [], "status": "done",
+                        "started": round(time.time()), "finished": round(time.time()), "fix": what.strip(),
+                        "target_hash": gates.digest(os.path.join(task, target)),
+                        "parts": [{"fills": "исправление", "expects": [what.strip()]}]})
+    save(task, st)
+    print("Шаг %d: исправление %s записано. Дальше route.py review (если вторая проверка ещё не шла) или сдача с разделом "
+          "«Не закрыто»." % (n, target))
+    return 0
+
+
+def cmd_start(task, role, artifact, allow, asked=None):
+    st = load(task)
+    if st is None:
+        print("Нет state.json: сначала python3 scripts/route.py init %s" % task)
+        return 1
+    resolved = [in_task(task, x) for x in [artifact] + list(allow)]
+    problem = next((e for _, e in resolved if e), "")
+    if problem:
+        print("Шаг не начат: " + problem)
+        return 1
+    artifact, allow = resolved[0][0], [x for x, _ in resolved[1:]]
+    if artifact in gates.FINALS or artifact.startswith("review-final"):
+        print("Шаг не начат: финальную проверку запускают только route.py review — имена её файлов задаёт скрипт.")
+        return 1
+    names = gates.components(read(os.path.join(task, "00-tz.md")))
+    parts = None
+    if names:
+        parts, problem = gates.check_start(task, st, names, artifact, asked)
+        if problem:
+            print("Шаг не начат: " + problem)
+            return 1
+    n = len(st["steps"]) + 1
+    step = {"n": n, "role": role, "artifact": artifact, "allow": allow, "status": "running",
+            "started": round(time.time()), "before": snapshot(task)}
+    if parts:
+        step["parts"] = parts
+    st["steps"].append(step)
     save(task, st)
     print("Шаг %d: %s → %s%s; --since %d" % (n, role, artifact, " (+ %s)" % ", ".join(allow) if allow else "",
                                             st["steps"][-1]["started"]))
@@ -431,14 +424,25 @@ def cmd_done(task, n=None):
                         "--since", str(step["started"]), "--allow", "*"],  # периметр уже сверен по хэшам
                        capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith(("Проверки:", "Расход:"))]
+    form = []
+    if step["artifact"] in gates.FINALS and produced:
+        form = gates.review_form(task, step["artifact"], gates.components(read(os.path.join(task, "00-tz.md"))))
+        errors += form
     step.update(status="failed" if errors or r.returncode else "done", finished=round(time.time()),
                 changed=changed, checks=lines[0] if lines else "", errors=errors)
     if by_orch:
         step["orchestrator_writes"] = by_orch
+    if step["artifact"] in gates.FINALS:
+        step["review_hash"] = gates.file_hash(os.path.join(task, step["artifact"]))
+    # отпечаток проверяемого документа: на проверке и после каждого исправления по ней
+    if step["artifact"] in gates.FINALS or [x["fills"] for x in gates.parts(step)] == ["исправление"]:
+        target = gates.final_target(task)
+        if target:
+            step["target_hash"] = gates.digest(os.path.join(task, target))
     save(task, st)
     print("Шаг %d — %s: %s" % (step["n"], step["role"], "ок" if step["status"] == "done" else "ОШИБКИ"))
     for e in errors:
-        print("Периметр: " + e)
+        print(("Форма проверки: " if e in form else "Периметр: ") + e)
     if by_orch:
         print("Периметр: во время шага файлы правил оркестратор (не нарушение): " + ", ".join(by_orch))
     for l in lines:
@@ -465,12 +469,10 @@ def cmd_next(task):
     if st is None:
         print("Нет state.json: сначала route.py init.")
         return 1
-    kind, req = required(task)
-    have = done_artifacts(st)
-    left = [(r, a) for r, a in req if a not in have and not os.path.exists(os.path.join(task, a))]
     for s in running(st):
         print("Идёт: шаг %d — %s → %s" % (s["n"], s["role"], s["artifact"]))
-    print("Обязательные впереди (%s): %s" % (kind, "; ".join("%s → %s" % x for x in left) or "нет"))
+    for line in gates.summary(task, st, read(os.path.join(task, "00-tz.md"))):
+        print(line)
     r = subprocess.run([sys.executable, os.path.join(HERE, "cost_estimate.py"), task, "--left"],
                        capture_output=True, text=True)
     if r.stdout.strip():
@@ -480,14 +482,8 @@ def cmd_next(task):
 
 def cmd_ready(task):
     st = load(task) or {"steps": []}
-    kind, req = required(task)
-    if kind is None:
-        print("Готовность: в ТЗ не выбран ТИП ВЫХОДА.")
-        return 1
-    errors = []
-    for role, art in req:
-        if not os.path.exists(os.path.join(task, art)):
-            errors.append("нет артефакта %s (%s)" % (art, role))
+    tz = read(os.path.join(task, "00-tz.md"))
+    errors = gates.ready_errors(task, st, tz)
     for s in running(st):
         errors.append("шаг %d (%s) не закрыт: route.py done" % (s["n"], s["role"]))
     for s in st.get("steps", []):
@@ -499,23 +495,16 @@ def cmd_ready(task):
             elif not superseded(st, s):
                 errors.append("шаг %d (%s) закрыт с ошибками: %s" % (s["n"], s["role"], "; ".join(s.get("errors") or [])
                                                                       or s.get("checks", "")))
-    prof = profile_lib.load(task)
-    checks = list(READY_CHECKS.get(kind, [])) + list(COMMON_CHECKS)
-    if prof["validation"] != "full":
-        checks = [c for c in checks if c[0] != "audit_sample.py"]
-    if prof["generation"] == "narrow" or prof.get("forecast", "on") != "on":
-        checks = [c for c in checks if c[0] not in ("check_forecast.py", "check_ideas.py")]
-    if kind != "вердикты по проверке":
+    checks = ready_checks(task) + list(COMMON_CHECKS)
+    if re.search(r"^\**(?:TO-BE|ЦЕНА)\**:", tz, re.M):
         checks.append(("check_path.py", ["--tz"]))
-    if modes(read(os.path.join(task, "00-tz.md")))["field"]:
+    if os.path.exists(os.path.join(task, "src-field.md")):
         checks.append(("check_field.py", []))
     if os.path.exists(os.path.join(task, "00k-knowledge.md")):
         checks.append(("check_knowledge.py", []))
         checks.append(("check_carry.py", []))
     if os.path.exists(os.path.join(task, "numbers.csv")):
         checks.append(("check_numbers.py", []))
-    if prof["evidence"] != "quotes":
-        checks = [c for c in checks if c[0] not in ("check_quotes.py", "check_numbers.py")]
     for script, args in checks:
         r = subprocess.run([sys.executable, os.path.join(HERE, script), task] + args, capture_output=True, text=True)
         if r.returncode:
@@ -524,7 +513,11 @@ def cmd_ready(task):
     for e in errors:
         print("Готовность: " + e)
     if not errors:
-        print("Готовность (%s): обязательные артефакты на месте, проверки типа без ошибок." % kind)
+        notes = gates.draft_notes(task, st, tz)
+        if notes:
+            print("Готовность: сдавать можно ЧЕРНОВИКОМ — " + "; ".join(notes))
+        else:
+            print("Готовность: правила на выходе и проверки без ошибок.")
     print("Содержательные пункты чек-листа (например, «у каждой гипотезы есть опровергающее наблюдение») сверяет "
           "оркестратор по реестру.")
     return 1 if errors else 0
@@ -542,6 +535,23 @@ def cmd_status(task):
     return cmd_next(task)
 
 
+def opt(args, name):
+    return next((args[i + 1] for i, x in enumerate(args) if x == name and i + 1 < len(args)), None)
+
+
+def asked_parts(args):
+    """[(--fills, [его --expects …])] в порядке командной строки: пункты относятся к ближайшему --fills перед ними."""
+    out, loose = [], []
+    for i, x in enumerate(args[:-1]):
+        if x == "--fills":
+            out.append((args[i + 1], []))
+        elif x == "--expects":
+            (out[-1][1] if out else loose).append(args[i + 1])
+    if out and loose:
+        out[0][1][:0] = loose
+    return out
+
+
 def main():
     a = sys.argv[1:]
     if len(a) < 2:
@@ -555,7 +565,11 @@ def main():
             sys.stderr.write(__doc__)
             return 2
         allow = [a[i + 1] for i, x in enumerate(a) if x == "--allow" and i + 1 < len(a)]
-        return cmd_start(task, a[2], a[3], allow)
+        return cmd_start(task, a[2], a[3], allow, asked_parts(a))
+    if cmd == "review":
+        return cmd_review(task, a[2] if len(a) > 2 else "")
+    if cmd == "fix":
+        return cmd_fix(task, " ".join(a[2:]))
     if cmd == "done":
         return cmd_done(task, int(a[2]) if len(a) > 2 else None)
     if cmd == "next":
@@ -564,8 +578,6 @@ def main():
         return cmd_ready(task)
     if cmd == "status":
         return cmd_status(task)
-    if cmd == "profile":
-        return cmd_profile(task, a[2:])
     if cmd == "retry":
         return cmd_retry(task)
     if cmd == "waive":

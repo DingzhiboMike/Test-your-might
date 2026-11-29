@@ -31,7 +31,6 @@ import sys
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import profile_lib  # noqa: E402
 
 FILES = ("02c-validation.md", "02d-validation2.md")
 MIN_REFUTE = 2
@@ -139,10 +138,6 @@ def main():
     texts = [(f, t) for f, t in texts if t]
     if not texts:
         print("Проверки по сути нет: проверять нечего.")
-        return 0
-    if profile_lib.has_profile(task) and profile_lib.load(task)["validation"] not in ("web", "full"):
-        print("Опровержения: профиль validation=%s — проверка по сути в веб не ходит, не проверяется."
-              % profile_lib.load(task)["validation"])
         return 0
     reg = registry(task)
     errors, stats, warnings = [], [], []

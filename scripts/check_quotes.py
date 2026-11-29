@@ -128,6 +128,9 @@ def main():
             if r.get("read") == "not-read":
                 problems.append("ОШИБКА [{}] источник не прочитан, опорой быть не может: «{}»".format(sid, short))
                 continue
+            if r.get("read") == "abstract":
+                problems.append("ОШИБКА [{}] прочитана только аннотация, опорой она не служит: «{}»".format(sid, short))
+                continue
             if r.get("method") == "summary":
                 problems.append("ОШИБКА [{}] есть только пересказ инструмента, не сырой текст: «{}»".format(sid, short))
                 continue

@@ -27,5 +27,6 @@ system-notes.local.md
 
 # Локальные поисковые движки машины (ключи, CLI, MCP) — в репозиторий не попадают
 .polygon-local.json
+.polygon-probe.local.json
 .claude/settings.local.json
 methodology/*.local.md

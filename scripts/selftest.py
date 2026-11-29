@@ -23,6 +23,10 @@ fails = []
 
 
 def run(args, stdin=None, env=None, cwd=None):
+    # заготовки тестов регистрируют веб-текст через stdin: это «страница целиком»; сам запрет проверяет search_tests
+    if (args and str(args[0]).endswith("add_source.py") and "web" in args and "--fetch" not in args
+            and "--origin" not in args):
+        args = list(args) + ["--origin", "page"]
     return subprocess.run([PY] + args, input=stdin, capture_output=True, text=True, env=env, cwd=cwd)
 
 
@@ -30,6 +34,11 @@ def expect(name, cond, detail=""):
     print(("ок    " if cond else "ПРОВАЛ") + "  " + name)
     if not cond:
         fails.append(name + (": " + detail if detail else ""))
+
+
+def seed(task):
+    """Состояние задачи без init — для тестов, где форма ТЗ не важна."""
+    open(os.path.join(task, "state.json"), "w", encoding="utf-8").write(json.dumps({"type": "задача", "steps": []}))
 
 
 def closed_web_tests(root):
@@ -210,11 +219,6 @@ def readable_tests(root):
     open(os.path.join(d5, "06-validation.md"), "w", encoding="utf-8").write(val + "Смотри src-alternatives.md.\n")
     r = run([cr, d5])
     expect("читаемость: имя файла вне блока «СЧЁТ ОПОР» — ошибка", r.returncode == 1 and "имя файла системы" in r.stdout, r.stdout)
-    d3 = os.path.join(root, "tasks", "rd3")
-    os.makedirs(d3)
-    open(os.path.join(d3, "00-tz.md"), "w", encoding="utf-8").write("**ТИП ВЫХОДА:** ТЗ на доработку\n")
-    r = run([cr, d3])
-    expect("читаемость: тип «ТЗ на доработку» без брифов — ошибка", r.returncode == 1 and "файла нет" in r.stdout, r.stdout)
 
 
 def step_tests(root):
@@ -261,28 +265,6 @@ def log_sources_tests(root):
     w(good.replace("Зачем:    без этого генератор угадает причину\n", tool_line + "Зачем:    без этого генератор угадает причину\n"))
     r = run([cl, d])
     expect("лог: «Инструмент» из указателя принят", r.returncode == 0 and "указателе" not in r.stdout, r.stdout)
-    tz0 = open(os.path.join(d, "00-tz.md"), encoding="utf-8").read()
-    open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write(tz0 + "ТИП ВЫХОДА: гипотезы\n")
-    r = run([cl, d])
-    expect("линзы: тип «гипотезы» без блока ЛИНЗЫ перед генератором — поймано", r.returncode == 1 and "ЛИНЗЫ" in r.stdout, r.stdout)
-    sj = os.path.join(d, "state.json")
-    open(sj, "w", encoding="utf-8").write(json.dumps({"profile": {"level": "work", "generation": "medium", "lenses": "0"}}))
-    r = run([cl, d])
-    expect("линзы: профиль lenses=0 (по умолчанию) — блок ЛИНЗЫ не требуется", "ЛИНЗЫ" not in r.stdout, r.stdout)
-    os.remove(sj)
-    lens = ("ЛИНЗЫ\nКогда — зову customer-path: момент, когда бросают\nВместо нас — зову alternatives-analyst: чем заменяют\n"
-            "Кто — не нужно: карта знания отвечает, GAP 1, роли в двух интервью\nЧто болит — не нужно: шаг 2 market-analyze уже собрал слова\n\n")
-    w(good.replace("ШАГ 4 — hypothesis-generator", lens + "ШАГ 4 — hypothesis-generator"))
-    r = run([cl, d])
-    expect("линзы: блок с вызовами и причинами проходит", r.returncode == 0, r.stdout)
-    w(good.replace("ШАГ 4 — hypothesis-generator", lens.replace("зову customer-path: момент, когда бросают", "не нужно: ответ во внутренних данных компании") + "ШАГ 4 — hypothesis-generator"))
-    r = run([cl, d])
-    expect("линзы: «не нужно — внутренние данные» не принято", r.returncode == 1 and "Когда" in r.stdout, r.stdout)
-    nolens = lens.replace("зову customer-path: момент, когда бросают", "не нужно: линза не касается вопроса, он про цену").replace("зову alternatives-analyst: чем заменяют", "не нужно: альтернативы разобраны в прошлом квартале")
-    w(good.replace("ШАГ 4 — hypothesis-generator", nolens + "ШАГ 4 — hypothesis-generator"))
-    r = run([cl, d])
-    expect("линзы: при «ВЕБ: да» ни одной вызванной — поймано", r.returncode == 1 and "ни одна линза" in r.stdout, r.stdout)
-    open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write(tz0)
     for ref in ("Д · Шаблон запроса", "К · Паспорт источника", "О · Оценка Ферми: порядок величины", "П · Окупаемость акции",
                 "Ж · Этапы: по состоянию, а не по календарю", "С · Граница категории"):
         w(good.replace("Зачем:    без этого генератор угадает причину\n", "Инструмент: %s — почему\nЗачем:    без этого генератор угадает причину\n" % ref))
@@ -419,7 +401,8 @@ def long_list_tests(root):
     r = run([cl, d])
     expect("длинный список: меньше 15 строк — ошибка", r.returncode == 1 and "15–25" in r.stdout, r.stdout)
     # тип «карта направлений»: ходы-запреты — не ходы
-    open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write("ТЗ\nТИП ВЫХОДА: карта направлений\n")
+    open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write("ТЗ\n")
+    open(os.path.join(d, "06-directions.md"), "w", encoding="utf-8").write("карта\n")
     mp = ""
     for i in range(1, 19):
         mv = "Для автопарка не включать ход %d в базу" % i if i <= 4 else "Для владельца завести ход номер %d" % i
@@ -432,6 +415,7 @@ def long_list_tests(root):
     open(os.path.join(d, "02-long-list.md"), "w", encoding="utf-8").write(head + mp.replace("не включать", "включать", 3))
     r = run([cl, d])
     expect("длинный список карты: один запрет из 18 — допустим", r.returncode == 0, r.stdout)
+    os.remove(os.path.join(d, "06-directions.md"))
     open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write("ТЗ\nТИП ВЫХОДА: гипотезы\n")
     open(os.path.join(d, "02-long-list.md"), "w", encoding="utf-8").write(head + mp)
     r = run([cl, d])
@@ -445,7 +429,6 @@ def backlog_tests(root):
     open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write("ТИП ВЫХОДА: гипотезы\n")
     open(os.path.join(d, "02e-position.md"), "w", encoding="utf-8").write("# Позиция\n\nЗапускать письмо малым командам.\n")
     r = run([cr, d])
-    expect("бэклог: финиш «гипотезы» без бэклога — ошибка", r.returncode == 1 and "03-backlog.md" in r.stdout, r.stdout)
     row = "| 1 | малые команды, в выгрузке: нет входа 14 дней | «отчёт за минуту» | письмо, маркетолог | доля ответов | ≥8%% из 200 | <3%% | 2 недели, бесплатно | %s |\n"
     head = "| № | Кому и как найти | Что говорим | Где и кто | Метрика | Успех | Отсечение | Срок и цена | Что решит |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
     open(os.path.join(d, "03-backlog.md"), "w", encoding="utf-8").write(head + row % "запускать ли письмо всем")
@@ -484,10 +467,6 @@ def backlog_tests(root):
     open(os.path.join(d, "08-handoff.md"), "w", encoding="utf-8").write(long_text)
     r = run([cr, d])
     expect("сдача без профиля: лимит 900 слов, 520 слов проходят", r.returncode == 0, r.stdout)
-    open(os.path.join(d, "state.json"), "w", encoding="utf-8").write('{"profile": {"level": "light"}}')
-    r = run([cr, d])
-    expect("сдача при лёгком уровне: лимит 450 слов, 520 слов — ошибка", r.returncode == 1 and "лимите 450" in r.stdout, r.stdout)
-    os.remove(os.path.join(d, "state.json"))
     os.remove(os.path.join(d, "08-service.md"))
     open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write("ТИП ВЫХОДА: гипотезы\nЁМКОСТЬ:    2 проверки за 2 недели\n")
     os.remove(os.path.join(d, "08-handoff.md"))
@@ -526,46 +505,26 @@ def effort_tests(root):
     expect("усилие: без свободных вызовов пропуск — предупреждение, не ошибка", r.returncode == 0 and "предупреждение" in r.stdout, r.stdout)
     open(os.path.join(d, "02c-validation.md"), "w", encoding="utf-8").write("ГИПОТЕЗА 1 — а\nВердикт:    сузить\n")
     hand = lambda t: open(os.path.join(d, "08-handoff.md"), "w", encoding="utf-8").write(t)
-    svc = lambda t: open(os.path.join(d, "08-service.md"), "w", encoding="utf-8").write(
-        "# Служебная сдача\n\n## Рекомендации и пункты\n\n| № | Отвечает на | Стоит на |\n|---|---|---|\n" + t + "\n")
     log("ШАГ 2 — customer-path\nПункт GAP: GAP 1 — Как выбрать момент письма\nЗакрыто: GAP 2 — конкуренты пишут в день события\n")
     rec = ("1. **Письмо в день события.** Отвечает на: когда писать. Почему: «пишут в день события» — так делают "
            "конкуренты. Цена: вечер. Первый шаг: выбрать сто клиентов. Откажусь, если ответов меньше 2%.\n")
     nxt = "## Что нужно, чтобы двигаться дальше\nВыгрузка событий.\n\n"
     more = "## А ещё есть идеи\n1. Бухгалтеру\n2. Календарь\n3. Кнопка\n"
     good = "# Сдача\n\n## Что я рекомендую сделать\n" + rec + "\n" + nxt + more + "\n## Служебное\n"
-    svc("| 1 | GAP 1 | GAP 2 |")
     hand("# Сдача\n\n" + nxt + "## Что я рекомендую сделать\n" + rec + "\n## Служебное\n")
     r = run([ce, d])
     expect("усилие: сдача начинается с запроса данных, а не с рекомендации — поймано", r.returncode == 1 and "начинается не с" in r.stdout, r.stdout)
     hand(good)
     r = run([ce, d])
-    expect("усилие: рекомендация отвечает на ключевой пункт и стоит на закрытом, запрос данных следом — проходит", r.returncode == 0, r.stdout)
+    expect("усилие: рекомендация с ответом и причиной проходит без служебной таблицы", r.returncode == 0, r.stdout)
     hand(good.replace("Отвечает на: когда писать. Почему:", "Суть:"))
     r = run([ce, d])
     expect("усилие: рекомендация без «Отвечает на» и «Почему» — плохой вывод, поймано", r.returncode == 1 and "Отвечает на" in r.stdout, r.stdout)
     hand(good)
-    svc("| 1 | GAP 1 | GAP 1 |")
-    r = run([ce, d])
-    expect("усилие: рекомендация стоит на незакрытом пункте — поймано", r.returncode == 1 and "незакрытых" in r.stdout, r.stdout)
-    svc("| 1 | GAP 2 | GAP 2 |")
-    r = run([ce, d])
-    expect("усилие: ключевой пункт без рекомендации — поймано", r.returncode == 1 and "без рекомендации: GAP 1" in r.stdout, r.stdout)
-    svc("| 1 | GAP 1 | GAP 2 |")
     hand(good.replace("1. **Письмо в день события.**", "1. **Запросить выгрузку событий.**"))
     r = run([ce, d])
     expect("усилие: запрос данных рекомендацией №1 — предупреждение", r.returncode == 0 and "начинается с запроса данных" in r.stdout, r.stdout)
-    log("ШАГ 2 — customer-path\nПункт GAP: GAP 1 — Как выбрать момент письма\n"
-        "Закрыто: этап «материалы»; пункты GAP не закрыты — GAP 2 частично покрыт\nЗакрыто: GAP 1 — ход; GAP 2 — не закрыт (D-1)\n")
-    svc("| 1 | GAP 1 | GAP 2 |")
-    r = run([ce, d])
-    expect("усилие: «GAP 2 частично» и «GAP 2 — не закрыт» закрытым не считаются", r.returncode == 1 and "незакрытых пунктах: GAP 2" in r.stdout, r.stdout)
-    log("ШАГ 2 — customer-path\nПункт GAP: GAP 1 — Как выбрать момент письма\nЗакрыто: GAP 1 — ход; GAP 2 — конкуренты пишут в день события\n")
-    hand(good.replace(rec, rec + rec.replace("1. **", "2. **")))
-    svc("| 1 | GAP 1 | GAP 2 |\n| 2 | GAP 1 | GAP 2 |")
-    r = run([ce, d])
-    expect("усилие: у всех рекомендаций одна опора — предупреждение", r.returncode == 0 and "одна и та же опора" in r.stdout, r.stdout)
-    svc("| 1 | GAP 1 | GAP 2 |")
+    hand(good)
     neg = "Почему: в сети различий по отрасли не нашли."
     hand(good.replace("Почему:", neg + " Почему:"))
     r = run([ce, d])
@@ -580,9 +539,6 @@ def effort_tests(root):
     hand(good.replace("3. Кнопка\n", "3. Кнопка\n4. Чат\n"))
     r = run([ce, d])
     expect("усилие: идей в сдаче больше ёмкости + 1 — поймано", r.returncode == 1 and "4 идей" in r.stdout, r.stdout)
-    open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write(tz.replace("ТИП ВЫХОДА: гипотезы", "ТИП ВЫХОДА: валидация"))
-    r = run([ce, d])
-    expect("усилие: валидация не проверяется", r.returncode == 0 and "не из проверяемых" in r.stdout, r.stdout)
 
 
 def handoff_concrete_tests(root):
@@ -644,67 +600,58 @@ def hyp_concrete_tests(root):
     expect("гипотезы: --step не смотрит сдачу", r.returncode == 0, r.stdout)
 
 
-def width_tests(root):
-    """Ёмкость режет запускаемое, а не ширину: запрос «предложи / лучшие / исследуй» требует ширины (check_path.py --tz)."""
-    cp = os.path.join(HERE, "check_path.py")
-    t = os.path.join(root, "tasks", "width")
-    os.makedirs(t)
-    base = ("ТЗ\nЗАПРОС: %s\nЧТО ПОЛУЧИШЬ: список изменений и как проверить каждое (черновик)\nGAP:\n  1. Что сделать? [ключевой] {ответ: контекст}\nДОПУЩЕНИЯ: %s\nРЕШЕНИЕ: варианты: А — да; Б — нет\n"
-            "ВЕБ: нет — сеть не нужна\nТИП ВЫХОДА: гипотезы\n%sРЕЖИМ: %s\n"
-            "ЦЕНА: ~9 вызовов исполнителей (свободная часть 3, резерв 6, потолок 12)\n")
-    w = lambda ask, assume, cap, mode: open(os.path.join(t, "00-tz.md"), "w", encoding="utf-8").write(base % (ask, assume, cap, mode))
-    w("предложи лучшие идеи роста", "нет", "ЁМКОСТЬ: 2\n", "новые идеи: нет · генерация: обычная")
-    r = run([cp, t, "--tz"])
-    expect("ширина: запрос «предложи лучшие» без ширины — поймано", r.returncode == 1 and "ширины и новых идей" in r.stdout, r.stdout)
-    w("предложи лучшие идеи роста", "нет", "ЁМКОСТЬ: 2\n", "новые идеи: да · генерация: ширина")
-    r = run([cp, t, "--tz"])
-    expect("ширина: запрос «предложи» с шириной и новыми идеями — проходит", r.returncode == 0, r.stdout)
-    w("предложи лучшие идеи роста", "ширина не нужна: человек сам назвал три варианта", "ЁМКОСТЬ: 2\n",
-      "новые идеи: нет · генерация: обычная")
-    r = run([cp, t, "--tz"])
-    expect("ширина: причина в допущениях — проходит", r.returncode == 0, r.stdout)
-    w("проверь письмо для ушедших", "нет", "ЁМКОСТЬ: 1\n", "новые идеи: нет · генерация: обычная")
-    r = run([cp, t, "--tz"])
-    expect("ширина: узкий запрос без ширины — проходит", r.returncode == 0, r.stdout)
-    w("проверь письмо для ушедших", "нет", "", "новые идеи: нет · генерация: обычная")
-    r = run([cp, t, "--tz"])
-    expect("ширина: нет строки ЁМКОСТЬ в гипотезах — поймано", r.returncode == 1 and "ЁМКОСТЬ" in r.stdout, r.stdout)
-
-
 def result_tests(root):
-    """Что человек получит на руки: сразу после ЦЕЛИ, без слов системы, тип не противоречит (check_path.py --tz)."""
+    """Короткий верх ТЗ и два решения человека (check_path.py --tz)."""
     cp = os.path.join(HERE, "check_path.py")
     t = os.path.join(root, "tasks", "result")
     os.makedirs(t)
-    base = ("ТЗ\nЗАПРОС: что известно про онбординг у конкурентов\n%sGAP:\n  1. Как устроено? [ключевой] {ответ: контекст}\n"
-            "РЕШЕНИЕ: варианты: А — да; Б — нет\nВЕБ: нет — сеть не нужна\nТИП ВЫХОДА: %s\nЁМКОСТЬ: 2\nРЕЖИМ: новые идеи: нет\n"
-            "ЦЕНА: ~9 вызовов исполнителей (свободная часть 3, резерв 6, потолок 12)\n")
-    w = lambda got, kind: open(os.path.join(t, "00-tz.md"), "w", encoding="utf-8").write(base % (got, kind))
-    w("ЧТО ПОЛУЧИШЬ: обзор, как онбординг устроен у других, без выбора (ответ)\n", "исследование")
-    r = run([cp, t, "--tz"])
-    expect("что получишь: обзор и тип «исследование» — проходит", r.returncode == 0, r.stdout)
-    w("", "исследование")
-    r = run([cp, t, "--tz"])
-    expect("что получишь: нет строки после ЦЕЛИ/ЗАПРОСА — поймано", r.returncode == 1 and "нет ЧТО ПОЛУЧИШЬ" in r.stdout, r.stdout)
-    w("ЦЕЛЬ: было — нет картины → должно стать — понятная картина\nЧТО ПОЛУЧИШЬ: обзор, как онбординг устроен у других, без выбора (ответ)\n", "исследование")
-    r = run([cp, t, "--tz"])
-    expect("порядок ЗАПРОС → ЦЕЛЬ → ЧТО ПОЛУЧИШЬ — проходит", r.returncode == 0, r.stdout)
-    w("ЧТО ПОЛУЧИШЬ: обзор, как онбординг устроен у других, без выбора (ответ)\nЦЕЛЬ: было — нет картины → должно стать — понятная картина\n", "исследование")
-    r = run([cp, t, "--tz"])
-    expect("ЧТО ПОЛУЧИШЬ выше ЦЕЛИ — поймано", r.returncode == 1 and ("ЦЕЛЬ не сразу" in r.stdout or "нет ЧТО ПОЛУЧИШЬ" in r.stdout), r.stdout)
-    w("ЧТО ПОЛУЧИШЬ: гипотезы с вердиктами и бэклог (черновик)\n", "гипотезы")
-    r = run([cp, t, "--tz"])
-    expect("что получишь: слова системы в первой строке — пойманы", r.returncode == 1 and "слова системы" in r.stdout
-           and "гипотез" in r.stdout and "бэклог" in r.stdout, r.stdout)
-    w("ЧТО ПОЛУЧИШЬ: 3–5 изменений онбординга и как проверить каждое (ответ)\n", "исследование")
-    r = run([cp, t, "--tz"])
-    expect("что получишь: «изменения» при типе «исследование» — поймано", r.returncode == 1 and "«исследование»" in r.stdout, r.stdout)
-    w("ЧТО ПОЛУЧИШЬ: только обзор, как устроено у других (ответ)\n", "гипотезы")
-    r = run([cp, t, "--tz"])
-    expect("что получишь: «только обзор» при типе «гипотезы» — поймано", r.returncode == 1 and "без выбора" in r.stdout, r.stdout)
-    open(os.path.join(t, "00-tz.md"), "a", encoding="utf-8").write("СОГЛАСОВАНО: 2026-11-17\n")
-    r = run([cp, t, "--tz"])
-    expect("что получишь: согласованное ТЗ задним числом не проверяется", r.returncode == 0, r.stdout)
+    ok = ("ТЗ\nЗАПРОС: что известно про онбординг у конкурентов…\nКАК ПОНЯЛ: команда меняет онбординг\n"
+          "TO-BE: как первый вход устроен у других (ответ)\n  — обзор: как это сделано у пяти компаний\n"
+          "  — выводы: что из этого перенести\nПЛАН:\n  1. Соберу ваше\n  2. Посмотрю чужое\n  3. Соберу обзор\n"
+          "GAP:\n  1. Как устроено? [ключевой] {ответ: контекст}\n"
+          "ЦЕНА: потолок 12 вызовов исполнителей, из них 4 в запасе\n"
+          "РЕШЕНО ВАМИ: план живых тестов — ? · синтетические интервью — ?\nПРОВЕРЬТЕ:\n  - без ваших данных\n\n"
+          "СЛУЖЕБНОЕ — нужно системе\n\nЗАПРОС ЦЕЛИКОМ: что известно\n"
+          "РЕШЕНИЕ: варианты: А — да; Б — нет\nВЕБ: нет — сеть не нужна\n")
+
+    def go(text):
+        open(os.path.join(t, "00-tz.md"), "w", encoding="utf-8").write(text)
+        return run([cp, t, "--tz"])
+
+    r = go(ok)
+    expect("верх ТЗ: новая короткая форма проходит", r.returncode == 0, r.stdout)
+    part = "  — выводы: что из этого перенести\n"
+    for name, text, need in (
+            ("нет ПРОВЕРЬТЕ", ok.replace("ПРОВЕРЬТЕ:\n  - без ваших данных\n", ""), "по порядку"),
+            ("четыре пункта ПРОВЕРЬТЕ", ok.replace("  - без ваших данных\n", "  - а\n  - б\n  - в\n  - г\n"), "не больше трёх"),
+            ("GAP спрятан в служебную часть", ok.replace("GAP:\n  1. Как устроено? [ключевой] {ответ: контекст}\n", "") +
+             "GAP:\n  1. Как устроено? [ключевой] {ответ: контекст}\n", "по порядку"),
+            ("пять пунктов GAP", ok.replace("{ответ: контекст}\n", "{ответ: контекст}\n" + "".join(
+                "  %d. Ещё вопрос? {ответ: контекст}\n" % i for i in range(2, 6))), "не больше 4"),
+            ("длинный пункт GAP", ok.replace("Как устроено?", "Как устроено у других " * 20), "длиннее двух строк"),
+            ("строка ОТВЕТЫ в файле", ok + "ОТВЕТЫ: 1 — да\n", "часть переписки"),
+            ("блок вопросов в файле", ok + "ВОПРОСЫ — остальное принято\n1. Какой продукт?\n", "часть переписки"),
+            ("«О ПРОЦЕССЕ: нет»", ok + "О ПРОЦЕССЕ: нет\n", "только при «да»"),
+            ("ЦЕНА без запаса", ok.replace(", из них 4 в запасе", ""), "потолка и запаса"),
+            ("длинный ЗАПРОС", ok.replace("конкурентов…", "конкурентов " * 30), "ЗАПРОС наверху"),
+            ("длинное КАК ПОНЯЛ", ok.replace("меняет онбординг", "меняет\n  а\n  б\n  в"), "КАК ПОНЯЛ длиннее"),
+            ("одна составляющая", ok.replace(part, ""), "от 2 до 5"),
+            ("нет строки СЛУЖЕБНОЕ", ok.replace("СЛУЖЕБНОЕ — нужно системе\n", ""), "СЛУЖЕБНОЕ"),
+            ("поле РЕЖИМ", ok + "РЕЖИМ: новые идеи: да\n", "РЕЖИМ в ТЗ больше нет"),
+            ("поле ТИР", ok + "ТИР: Tier 1\n", "ТИР в ТЗ больше нет"),
+            ("слова системы в TO-BE", ok.replace("как первый вход устроен у других", "гипотезы и бэклог"), "слова системы"),
+            ("план из одного шага", ok.replace("  2. Посмотрю чужое\n  3. Соберу обзор\n", ""), "от 3 до 5"),
+            ("решение не задано", ok.replace(" · синтетические интервью — ?", ""), "задаётся человеку всегда"),
+            ("согласовано без ответа", ok + "СОГЛАСОВАНО: да\n", "не решён человеком"),
+            ("интервью без плана", ok.replace("тестов — ?", "тестов — нет").replace("интервью — ?", "интервью — да"),
+             "без плана тестов")):
+        r = go(text)
+        expect("верх ТЗ: %s — поймано" % name, r.returncode == 1 and need in r.stdout, r.stdout)
+    sys.path.insert(0, HERE)
+    from check_effort import capacity
+    expect("ёмкость: по умолчанию 2", capacity(ok) == 2)
+    expect("ёмкость: берётся из «РЕШЕНО ВАМИ»", capacity("РЕШЕНО ВАМИ: план живых тестов — да, проверок за 2 недели: 4\n") == 4)
+
 
 
 def process_tests(root):
@@ -713,7 +660,7 @@ def process_tests(root):
     t = os.path.join(root, "tasks", "process")
     os.makedirs(t)
     tz = lambda subj: open(os.path.join(t, "00-tz.md"), "w", encoding="utf-8").write(
-        "ТЗ\nПРЕДМЕТ:    %s\nТИП ВЫХОДА: гипотезы\nСОГЛАСОВАНО: да\n" % subj)
+        "ТЗ\n%sСОГЛАСОВАНО: да\n" % ("О ПРОЦЕССЕ: да\n" if subj == "процесс" else ""))
 
     def hyp(k, node, axis, extra=""):
         return ("### Г-%d — правка\n- **Узел:** %s\n- **Изменение:** добавить шаг\n- **Эффект:** меньше ошибок на тех же кейсах\n"
@@ -836,11 +783,6 @@ def refute_tests(root):
     w(hyp(good1, "Уверенность-заглушка").replace("            Уверенность-заглушка\n", ""))
     r = run([os.path.join(HERE, "check_step.py"), t, "02c-validation.md"])
     expect("опровержение: check_step запускает проверку на шаге проверки по сути", "check_refute — ОШИБКИ" in r.stdout, r.stdout)
-    open(os.path.join(t, "00-tz.md"), "w", encoding="utf-8").write("ТЗ\nТИП ВЫХОДА: гипотезы\nСОГЛАСОВАНО: да\n")
-    run([os.path.join(HERE, "route.py"), "init", t])
-    run([os.path.join(HERE, "route.py"), "profile", t, "validation=method"])
-    r = run([cr, t])
-    expect("опровержение: при validation=method не проверяется", r.returncode == 0 and "validation=method" in r.stdout, r.stdout)
 
 
 def field_tests(root):
@@ -920,26 +862,6 @@ def field_tests(root):
     r = run([cf, t])
     expect("поле: незаполненное поле направления — поймано", r.returncode == 1 and "НП-1: не заполнено — Цена" in r.stdout, r.stdout)
 
-    tz = ("ТЗ\nЗАПРОС: исследуй лучшие практики\nGAP:\n  1. Как это делают другие? [ключевой] {ответ: веб}\n"
-          "ВЕБ: да\nТИП ВЫХОДА: план проверки\nТИР: Tier 1\nЁМКОСТЬ: 2\n%sСОГЛАСОВАНО: 2026-11-17\n")
-    m = os.path.join(root, "tasks", "field-route")
-    os.makedirs(m)
-    open(os.path.join(m, "00-tz.md"), "w", encoding="utf-8").write(tz % "РЕЖИМ: новые идеи: нет · разведка поля: да\n")
-    run([rt, "init", m])
-    nxt = run([rt, "next", m]).stdout
-    expect("поле: при «разведка поля: да» шаг field-scan стоит до консультанта",
-           "field-scan → src-field.md" in nxt and nxt.index("field-scan") < nxt.index("b2b-consultant"), nxt)
-    r = run([os.path.join(HERE, "cost_estimate.py"), m, "--detail"])
-    expect("поле: разведка учтена в цене", r.returncode == 0 and "разведка поля" in r.stdout, r.stdout + r.stderr)
-    open(os.path.join(m, "00-tz.md"), "w", encoding="utf-8").write(tz % "РЕЖИМ: новые идеи: нет · разведка поля: нет\n")
-    nxt = run([rt, "next", m]).stdout
-    expect("поле: без режима шага разведки нет", "field-scan" not in nxt and "b2b-consultant" in nxt, nxt)
-    open(os.path.join(m, "00-tz.md"), "w", encoding="utf-8").write(
-        (tz % "РЕЖИМ: разведка поля: да\n").replace("план проверки", "гипотезы"))
-    run([rt, "profile", m, "level=auto", "run=solo"])
-    nxt = run([rt, "next", m]).stdout
-    expect("поле: в одиночном проходе разведка остаётся отдельным шагом", "field-scan → src-field.md" in nxt
-           and "light-run" in nxt, nxt)
 
 
 def source_guard_tests(root):
@@ -975,13 +897,6 @@ def directions_tests(root):
     open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write(
         "ТЗ\nЗАПРОС: куда можно пойти\nGAP:\n  1. Куда можно пойти? [ключевой] {ответ: контекст}\n"
         "ТИП ВЫХОДА: карта направлений\nТИР: Tier 2\nЁМКОСТЬ: 0\nСОГЛАСОВАНО: 2026-11-06\n")
-    r = run([rt, "init", d])
-    nxt = run([rt, "next", d]).stdout
-    expect("карта: маршрут — консультант, длинный список, карта; без проверки по сути и бэклога",
-           r.returncode == 0 and "06-directions.md" in nxt and "02-long-list.md" in nxt and "02c-validation" not in nxt
-           and "03-backlog" not in nxt and "nostradamus" not in nxt, r.stdout + nxt)
-    r = run([os.path.join(HERE, "cost_estimate.py"), d])
-    expect("карта: цена считается для нового типа", r.returncode == 0 and "вызов" in r.stdout, r.stdout + r.stderr)
     block = ("НАПРАВЛЕНИЕ %d — Ход %d\nСуть:          вернуть ушедшие салоны по причине\nКому:          состояние: ушедшие; причина: %d\n"
              "На чём стоит:  опрос ушедших салонов\nСкорее:        сработает для ушедших на бумажный журнал; уверенность низкая\n"
              "Что различит:  доля причин в звонках\nПервый шаг:    10 звонков, неделя\nУбьёт:         одна причина у всех\n\n")
@@ -1035,53 +950,6 @@ def directions_tests(root):
     r = run([cc, d, "--step"])
     expect("карта: ось из «КАК ДЕЛИТЬ» без значений в «Кому» — поймана",
            r.returncode == 1 and "«группа»" in r.stdout and "названа в" in r.stdout, r.stdout)
-    # маршрут: Нострадамус и отсев — только при «новые идеи: да», и профиль без прогноза их снимает
-    ideas_tz = ("ТЗ\nЗАПРОС: какие ещё есть варианты\nGAP:\n  1. Какие ещё есть? [ключевой] {ответ: контекст}\n"
-                "ТИП ВЫХОДА: карта направлений\nТИР: Tier 2\nЁМКОСТЬ: 0\nСОГЛАСОВАНО: 2026-11-06\n"
-                "РЕЖИМ: новые идеи: да · разведка поля: да\n")
-    di = os.path.join(root, "tasks", "dirs-ideas")
-    os.makedirs(di)
-    open(os.path.join(di, "00-tz.md"), "w", encoding="utf-8").write(ideas_tz)
-    run([rt, "init", di])
-    nxt = run([rt, "next", di]).stdout
-    expect("карта: при «новые идеи: да» в маршруте Нострадамус и отсев", "02f-forecast.md" in nxt or "nostradamus" in nxt, nxt)
-    run([rt, "profile", di, "level=auto"])
-    r = run([rt, "ready", di])
-    expect("карта: профиль без прогноза снимает Нострадамуса из обязательных артефактов",
-           "02f-forecast.md" not in r.stdout and "02g-ideas-check.md" not in r.stdout, r.stdout)
-    # уровни карты различаются по смыслу: строгий добавляет проверку смысла и аудит; перенесённая карта знания снимает разбор
-    def price(task, lvl):
-        out = run([os.path.join(HERE, "cost_estimate.py"), task, "--level", lvl]).stdout
-        m = re.search(r"~(\d+) вызов", out)
-        return int(m.group(1)) if m else -1
-    open(os.path.join(di, "sources.csv"), "w", encoding="utf-8").write(
-        "id,kind,location,level,ctx_type,author,pub_date,data_date,opened,read,method,root,status,fetched,sha256,chars,note,ts\n"
-        + "".join("F-%03d,context,context/f%d.md,,other,a,unknown,unknown,2026-11-06,full,raw,self,unknown,file,h%d,10,,1\n" % (i, i, i)
-                  for i in range(1, 13)))
-    wk = price(di, "auto")
-    expect("цена карты: стартовый набор auto считается", wk > 0, str(wk))
-    open(os.path.join(di, "00-tz.md"), "a", encoding="utf-8").write("КОНТЕКСТ:   разбор материалов не повторяется\n")
-    wk2 = price(di, "auto")
-    expect("цена карты: «разбор материалов не повторяется» снимает вызов разбора", 0 < wk2 < wk, "%s %s" % (wk, wk2))
-    run([rt, "profile", di, "validation=full"])
-    r = run([rt, "ready", di])
-    expect("карта: на строгом уровне обязательны проверка смысла карты и аудит",
-           "review-06-directions.md" in r.stdout and "audit.md" in r.stdout, r.stdout)
-    # диспетчер: вопрос «какие ещё есть» без разведки и новых идей — ошибка ТЗ; с ними или с причиной — нет
-    tz_q = ("ТЗ\nЗАПРОС: какие еще есть сценарии, может быть мы не знаем\nТИП ВЫХОДА: карта направлений\n"
-            "РЕЖИМ: новые идеи: нет · разведка поля: нет\n")
-    dq = os.path.join(root, "tasks", "dirs-q")
-    os.makedirs(dq)
-    open(os.path.join(dq, "00-tz.md"), "w", encoding="utf-8").write(tz_q)
-    r = run([os.path.join(HERE, "check_path.py"), dq, "--tz"])
-    expect("ТЗ карты: «какие ещё есть» без разведки поля и новых идей — поймано", "разведка поля" in r.stdout and "какие ещё" in r.stdout, r.stdout)
-    open(os.path.join(dq, "00-tz.md"), "w", encoding="utf-8").write(tz_q.replace("нет · разведка поля: нет", "да · разведка поля: да"))
-    r = run([os.path.join(HERE, "check_path.py"), dq, "--tz"])
-    expect("ТЗ карты: с разведкой поля и новыми идеями правило не срабатывает", "какие ещё" not in r.stdout, r.stdout)
-    open(os.path.join(dq, "00-tz.md"), "w", encoding="utf-8").write(
-        tz_q + "ДОПУЩЕНИЯ: разведка поля не нужна: все сценарии уже собраны в материалах\n")
-    r = run([os.path.join(HERE, "check_path.py"), dq, "--tz"])
-    expect("ТЗ карты: причина «разведка поля не нужна» снимает правило", "какие ещё" not in r.stdout, r.stdout)
 
 
 def concrete_tests(root):
@@ -1207,7 +1075,7 @@ def path_tests(root):
     open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write(
         "ТЗ\n\nGAP:\n  1. Держится ли идея чек-листа [ключевой] {ответ: контекст, живая}\n  2. Кто бросает пробный период {ответ: данные}\n"
         "  3. Сколько таких компаний {ответ: веб}\n\nНА ВХОДЕ: идея\nВЕБ: да — пункт 3\n"
-        "ЦЕНА:       ~20 вызовов исполнителей (свободная часть 8, резерв 12, потолок 26), ~1,7 млн токенов\n")
+        "ЦЕНА:       потолок 12 вызовов исполнителей, из них 4 в запасе\n")
     review = ("ПУТЬ\nП-1. Что должно стать известно: почему бросают пробный период\n     Закрывает GAP: 1, 2  [ключевой] [проверка допущения]\n"
               "     Сдвигает: А, Б\n     Чего не хватает в карте: причин ухода нет\n"
               "П-2. Что должно стать известно: хватит ли компаний\n     Закрывает GAP: 3\n     Сдвигает: Б\n     Чего не хватает в карте: числа компаний нет\n")
@@ -1243,15 +1111,15 @@ def path_tests(root):
     os.remove(os.path.join(d, "08-service.md"))
     r = run([hs, d])
     sv = open(os.path.join(d, "08-service.md"), encoding="utf-8").read()
-    expect("сдача: служебный файл собран скриптом — путь из лога, пять разделов под заполнение (с «Рекомендации и пункты»)",
-           r.returncode == 0 and "П-1 | GAP 1, 2" in sv and sv.count("— заполнить") == 5
-           and "## Рекомендации и пункты" in sv and "## Источники сдачи" in sv, r.stdout + sv)
+    expect("сдача: служебный файл собран скриптом — путь из лога, четыре раздела под заполнение, таблицы рекомендаций нет",
+           r.returncode == 0 and "П-1 | GAP 1, 2" in sv and sv.count("— заполнить") == 4
+           and "## Рекомендации и пункты" not in sv and "## Источники сдачи" in sv, r.stdout + sv)
     open(os.path.join(d, "08-service.md"), "w", encoding="utf-8").write(sv.replace(
         "## Замечания к системе\n\n— заполнить", "## Замечания к системе\n\nУказатель длинный."))
     r = run([hs, d])
     sv2 = open(os.path.join(d, "08-service.md"), encoding="utf-8").read()
     expect("сдача: заполненный руками раздел сохраняется при пересборке",
-           "Указатель длинный." in sv2 and sv2.count("— заполнить") == 4, sv2)
+           "Указатель длинный." in sv2 and sv2.count("— заполнить") == 3, sv2)
     open(os.path.join(d, "log.md"), "w", encoding="utf-8").write("# Лог\n")
     r = run([cp, d])
     expect("путь: нет раздела «ПУТЬ — ИСХОДЫ» — ошибка", r.returncode == 1 and "ПУТЬ — ИСХОДЫ" in r.stdout, r.stdout)
@@ -1263,6 +1131,8 @@ def path_tests(root):
     open(os.path.join(d, "01-review.md"), "w", encoding="utf-8").write(review.replace(" [проверка допущения]", "").replace("Сдвигает: Б\n", "Сдвигает: Б, В\n"))
     r = run([cp, d, "--plan"])
     expect("план: нет пункта на проверку допущения — пойман", r.returncode == 1 and "проверка допущения" in r.stdout, r.stdout)
+    open(os.path.join(d, "00-tz.md"), "a", encoding="utf-8").write(
+        "РЕШЕНО ВАМИ: план живых тестов — нет · синтетические интервью — нет\nСОГЛАСОВАНО: да\n")
     r = run([cp, d, "--tz"])
     expect("ТЗ: пометки, где ответ, и ВЕБ согласованы", r.returncode == 0, r.stdout)
     tz = open(os.path.join(d, "00-tz.md"), encoding="utf-8").read()
@@ -1275,14 +1145,6 @@ def path_tests(root):
     open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write(re.sub(r"ЦЕНА:.*\n", "", tz))
     r = run([cp, d, "--tz"])
     expect("ТЗ: без строки ЦЕНА — поймано", r.returncode == 1 and "ЦЕНА" in r.stdout, r.stdout)
-    heavy = tz + "КОНТЕКСТ:   объём: много — 30 документов\nНАГРУЗКА:   уровень: лёгкий; ответ человека: «лёгкий» (в запросе)\n"
-    open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write(heavy + "ЧТО ПОЛУЧИШЬ: бэклог из трёх тестов\n")
-    r = run([cp, d, "--tz"])
-    expect("ТЗ: много материалов и лёгкий уровень без предупреждения — поймано", r.returncode == 1 and "лёгкий" in r.stdout, r.stdout)
-    open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write(
-        heavy + "ЧТО ПОЛУЧИШЬ: три теста с порогами; на лёгком ключевые находки из ваших материалов могут не дойти до сдачи\n")
-    r = run([cp, d, "--tz"])
-    expect("ТЗ: много материалов, лёгкий уровень и предупреждение — проходит", r.returncode == 0, r.stdout)
 
 
 def polygon_more_tests(root):
@@ -1311,7 +1173,7 @@ def polygon_more_tests(root):
     tz = open(os.path.join(task, "00-tz.md"), encoding="utf-8").read()
     expect("полигон генерации: 8 документов, 6 направлений, наперекор брифу всегда, задача с ТЗ и реестром",
            r.returncode == 0 and len(os.listdir(out)) == 8 and len(k) == 6 and k.get("Н-04", {}).get("contrarian")
-           and "генерация: ширина" in tz and os.path.exists(os.path.join(task, "sources.csv")), r.stdout)
+           and "TO-BE:" in tz and os.path.exists(os.path.join(task, "sources.csv")), r.stdout)
     sys.path.insert(0, HERE)
     import polygon as _pg
     full = os.path.join(root, "gen-full.md")
@@ -1379,30 +1241,10 @@ def audit_tests(root):
     rep([{"артефакт": a, "строка": n, "оценка": "держит" if i else "подогнано", "почему": "…"} for i, (a, n) in enumerate(marks)])
     r = run([au, d, "--check"])
     expect("аудит: все места оценены — строка для сдачи", r.returncode == 0 and "подогнано 1" in r.stdout and "держит 2" in r.stdout, r.stdout)
-    expect("аудит: по умолчанию reviewer=same — модель не сверяется", "не сверена" not in r.stdout, r.stdout)
-    open(os.path.join(d, "state.json"), "w", encoding="utf-8").write(json.dumps({"profile": {"reviewer": "other"}}))
-    r = run([au, d, "--check"])
-    expect("аудит: reviewer=other, трассы нет — независимость не сверена, но не ошибка", r.returncode == 0 and "не сверена" in r.stdout, r.stdout)
-    trace = lambda models: open(os.path.join(d, "trace.jsonl"), "w", encoding="utf-8").write(
-        "".join(json.dumps({"role": role, "model": m}) + "\n" for role, m in models))
-    trace([("hypothesis-validator", "claude-sonnet-5-5"), ("brief-writer", "claude-haiku-5-5"), ("meaning-review", "claude-sonnet-5-5")])
-    r = run([au, d, "--check"])
-    expect("аудит: проверка смысла на той же модели, что и автор, — ошибка", r.returncode == 1 and "той же модели" in r.stdout, r.stdout)
-    trace([("hypothesis-validator", "claude-sonnet-5-5"), ("brief-writer", "claude-haiku-5-5"), ("meaning-review", "claude-opus-5-5")])
-    r = run([au, d, "--check"])
-    expect("аудит: проверка смысла на другой модели — проходит", r.returncode == 0, r.stdout)
     rep([{"артефакт": a, "строка": n, "оценка": ("нерепрезентативно", "частично", "держит")[i], "почему": "про другой рынок"}
          for i, (a, n) in enumerate(marks)])
-    open(os.path.join(d, "state.json"), "w", encoding="utf-8").write(json.dumps({"profile": {"reviewer": "same"}}))
-    trace([("hypothesis-validator", "claude-sonnet-5-5"), ("meaning-review", "claude-sonnet-5-5")])
     r = run([au, d, "--check"])
-    expect("аудит: reviewer=same — модель не сверяется; новые оценки шкалы приняты",
-           r.returncode == 0 and "нерепрезентативно 1" in r.stdout and "Человеку" not in r.stdout, r.stdout)
-    open(os.path.join(d, "state.json"), "w", encoding="utf-8").write(json.dumps({"profile": {"reviewer": "human"}}))
-    trace([("hypothesis-validator", "claude-sonnet-5-5"), ("meaning-review", "claude-opus-5-5")])
-    r = run([au, d, "--check"])
-    expect("аудит: reviewer=human — каждое место идёт человеку с оценкой проверяющего",
-           r.returncode == 0 and r.stdout.count("Человеку:") == 3 and "частично (про другой рынок)" in r.stdout, r.stdout)
+    expect("аудит: новые оценки шкалы приняты", r.returncode == 0 and "нерепрезентативно 1" in r.stdout, r.stdout)
 
     # рабочий уровень: выборка lite — три места одного артефакта
     d2 = os.path.join(root, "tasks", "aud-lite")
@@ -1492,11 +1334,9 @@ def survey_and_coverage_tests(root):
     run([svc, c])
     sv = open(os.path.join(c, "08-service.md"), encoding="utf-8").read()
     expect("сдача: в ТЗ нет строки об источниках — это видно", "нет строки «обязательные источники»" in sv, sv)
-    open(os.path.join(c, "state.json"), "w", encoding="utf-8").write(json.dumps({"profile": {"validation": "web"}}))
     run([svc, c])
     sv = open(os.path.join(c, "08-service.md"), encoding="utf-8").read()
-    expect("сдача: validation=web без плана — «выборка не проводилась», а не «не входит в профиль»",
-           "выборка из трёх мест не проводилась" in sv and "не входит в профиль" not in sv, sv)
+    expect("сдача: без плана аудита сказано, что выборка не проводилась", "выборка из трёх мест не проводилась" in sv, sv)
 
 
 def rules_tests():
@@ -1505,7 +1345,7 @@ def rules_tests():
     expect("правила: id в тексте системы и реестр совпадают", r.returncode == 0, r.stdout[-600:])
     proj = tempfile.mkdtemp(prefix="polygon-rules-")
     try:
-        os.makedirs(os.path.join(proj, ".claude", "skills", "orchestrator", "routes"))
+        os.makedirs(os.path.join(proj, ".claude", "skills", "orchestrator", "parts"))
         os.makedirs(os.path.join(proj, "methodology"))
         open(os.path.join(proj, "AGENTS.md"), "w", encoding="utf-8").write(
             "# А\n\n## Принципы\n\n- **Знание не аксиома.** Проверяется.\n- **Мало данных — не ответ.** Версия нужна.\n\n## Где\n\n- не правило\n")
@@ -1629,7 +1469,8 @@ def route_tests():
         expect("маршрут: без СОГЛАСОВАНО не заводится", r.returncode == 1 and "СОГЛАСОВАНО" in r.stdout, r.stdout)
         open(os.path.join(t, "00-tz.md"), "a", encoding="utf-8").write("СОГЛАСОВАНО: да\n")
         r = run([rt, "init", t])
-        expect("маршрут: заведён по типу выхода", r.returncode == 0 and "вердикты по проверке" in r.stdout, r.stdout)
+        expect("ворота: ТЗ без составляющих не заводится", r.returncode == 1 and "нет составляющих" in r.stdout, r.stdout)
+        seed(t)  # периметру и хукам форма ТЗ не важна
         body = "# Вердикты\n\n" + "Гипотеза о письме малым командам: критерий успеха не достигнут, отсекаем. " * 8 + "\n"
         hook = os.path.join(HERE, "hooks", "guard_writes.py")
 
@@ -1660,7 +1501,7 @@ def route_tests():
         r = run([rt, "ready", t])
         expect("готовность: артефакты и проверки типа на месте", r.returncode == 0, r.stdout)
         r = run([rt, "status", t])
-        expect("маршрут: статус для продолжения после обрыва", "Шаг 2 — results-reviewer" in r.stdout and "Обязательные впереди" in r.stdout, r.stdout)
+        expect("маршрут: статус для продолжения после обрыва", "Шаг 2 — results-reviewer" in r.stdout, r.stdout)
 
         # Ложные срабатывания периметра из логов: запись оркестратора в служебный файл задачи во время шага
         # (private.txt, заметки поиска) и параллельный шаг, закрытый раньше соседнего.
@@ -1799,22 +1640,6 @@ def carry_tests():
         r = run([cc, t])
         expect("судьба: у каждой находки фраза из сдачи или причина — без ошибок", r.returncode == 0, r.stdout)
 
-        t2 = os.path.join(proj, "tasks", "rq")
-        os.makedirs(t2)
-        open(os.path.join(t2, "00-tz.md"), "w", encoding="utf-8").write("ТЗ\nТИП ВЫХОДА: гипотезы\nСОГЛАСОВАНО: да\n")
-        run([rt, "init", t2])
-        run([rt, "profile", t2, "level=work"])
-        nxt = lambda: run([rt, "next", t2]).stdout
-        expect("маршрут: без отчётов о тестах разбор тестов не обязателен", "experiment-review" not in nxt(), nxt())
-        rows = "id,kind,ctx_type\n" + "".join("F-%03d,context,result\n" % i for i in range(1, 4))
-        open(os.path.join(t2, "sources.csv"), "w", encoding="utf-8").write(rows)
-        expect("маршрут: три отчёта о тестах — разбор тестов обязателен", "experiment-review → src-experiments.md" in nxt(), nxt())
-        expect("маршрут: аудит находок по умолчанию выключен", "00a-audit.md" not in nxt(), nxt())
-        run([rt, "profile", t2, "audit=on"])
-        expect("маршрут: audit=on — аудит находок обязателен", "hypothesis-validator → 00a-audit.md" in nxt(), nxt())
-        run([rt, "profile", t2, "run=solo"])
-        expect("маршрут: одиночный прогон — без разбора тестов и аудита",
-               "experiment-review" not in nxt() and "00a-audit.md" not in nxt(), nxt())
     finally:
         shutil.rmtree(proj, ignore_errors=True)
 
@@ -1827,36 +1652,7 @@ def profile_tests():
         t = os.path.join(proj, "tasks", "pf")
         os.makedirs(t)
         rt, ce = os.path.join(HERE, "route.py"), os.path.join(HERE, "cost_estimate.py")
-        open(os.path.join(t, "00-tz.md"), "w", encoding="utf-8").write(
-            "ТЗ\nТИП ВЫХОДА: гипотезы\nТИР: Tier 1 — 8 шагов\nРЕЖИМ: новые идеи: нет · генерация: ширина\n"
-            "СОГЛАСОВАНО: да\n")
-        run([rt, "init", t])
-        base = run([rt, "next", t]).stdout.splitlines()[0]
-        expect("профиль: без профиля обязательны все шаги v1", "nostradamus" in base and "meaning-review" in base, base)
-        r = run([rt, "profile", t, "level=auto"])
-        expect("профиль: level=auto записан, инварианты включены", r.returncode == 0 and "level=auto" in r.stdout and
-               "forecast=off" in r.stdout and "validation=web" in r.stdout and "evidence=quotes" in r.stdout, r.stdout)
-        nxt = run([rt, "next", t]).stdout.splitlines()[0]
-        expect("профиль auto: цепочка агентов, проверка по сути есть, Нострадамуса и проверки смысла нет",
-               "hypothesis-validator" in nxt and "nostradamus" not in nxt and "meaning-review" not in nxt
-               and "light-run" not in nxt, nxt)
-        run([rt, "profile", t, "run=solo"])
-        nxt = run([rt, "next", t]).stdout.splitlines()[0]
-        expect("профиль auto + run=solo: оркестратор может выбрать один проход",
-               "light-run → 02c-validation.md" in nxt, nxt)
-        run([rt, "profile", t, "run=steps", "validation=full", "forecast=on"])
-        nxt = run([rt, "next", t]).stdout.splitlines()[0]
-        expect("профиль strict: проверка смысла и Нострадамус возвращаются", "meaning-review" in nxt and
-               "nostradamus" in nxt, nxt)
-        r = run([rt, "profile", t, "validation=logic"])
-        expect("профиль: logic принимается как псевдоним method", "validation=method" in r.stdout, r.stdout)
-        r = run([rt, "profile", t, "level=oops"])
-        expect("профиль: неизвестный уровень отклоняется", r.returncode == 2, r.stdout)
-        rec = open(os.path.join(os.path.dirname(HERE), ".claude", "skills", "orchestrator", "recipes.md"),
-                   encoding="utf-8").read() if os.path.exists(os.path.join(
-                       os.path.dirname(HERE), ".claude", "skills", "orchestrator", "recipes.md")) else ""
-        expect("рецепты: есть recipes.md с примерами и правилом подбора линз",
-               all(x in rec for x in ("alternatives-analyst", "РЕЦЕПТ:")), rec[:80])
+        seed(t)
         # перезапрос одной командой, проверка читаемости по файлу, пропуск проверки цепочки без модели предмета
         r = run([rt, "retry", t])
         expect("перезапрос: без шага с ошибками — отказ", r.returncode == 1 and "перезапрашивать нечего" in r.stdout, r.stdout)
@@ -1943,17 +1739,400 @@ def profile_tests():
         open(os.path.join(mt, "00d-map-b.md"), "w", encoding="utf-8").write("### F-001 — снова\n")
         r = run([os.path.join(HERE, "merge_map.py"), mt])
         expect("склейка досье: документ в двух частях — ошибка", r.returncode == 1 and "дважды" in r.stdout, r.stdout)
-        m_auto = re.search(r"~(\d+) вызов", run([ce, t, "--level", "auto"]).stdout)
-        m_v1 = re.search(r"~(\d+) вызов", run([ce, t]).stdout)
-        expect("оценка: auto дешевле v1 (без обязательных Нострадамуса, проверки смысла, аудита)",
-               bool(m_auto and m_v1) and 0 < int(m_auto.group(1)) < int(m_v1.group(1)),
-               str((m_auto and m_auto.group(1), m_v1 and m_v1.group(1))))
-        table = run([ce, t, "--levels"]).stdout
-        expect("оценка: таблица стартового набора — что будет сделано, что получите, чего не будет; без минут и токенов",
-               table.count("\n| ") >= 1 and "Что получите" in table and "Чего не будет" in table and "Подойдёт, если" in table and
-               " мин" not in table and "токен" not in table, table[:200])
     finally:
         shutil.rmtree(proj)
+
+
+def review_flow_tests():
+    """Сквозной путь: шаги, опорные выводы, проверка → исправление → проверка исправленного → сдача, и тупики."""
+    proj = tempfile.mkdtemp(prefix="polygon-flow-")
+    try:
+        open(os.path.join(proj, "AGENTS.md"), "w", encoding="utf-8").write("#\n")
+        rt = os.path.join(HERE, "route.py")
+        sys.path.insert(0, HERE)
+        import gates
+        wait = "названы цены хотя бы у трёх соседних сервисов с источником"
+        fact = "Сосед берёт плату за каждую выгрузку отчёта в тарифе."
+        pad = "Выводы сверены с источниками из реестра задачи. " * 20
+
+        def put(t, name, text):
+            open(os.path.join(t, name), "w", encoding="utf-8").write(text)
+
+        def read_in(t, name):
+            return open(os.path.join(t, name), encoding="utf-8").read()
+
+        def new_task(name):
+            t = os.path.join(proj, "tasks", name)
+            os.makedirs(t)
+            put(t, "00-tz.md", "ТЗ\nTO-BE: понятно, что менять\n  — цены: что берут соседи\n  — сроки: когда это нужно\n"
+                "СОГЛАСОВАНО: да\n")
+            run([rt, "init", t])
+            return t
+
+        def state(t):
+            return json.loads(read_in(t, "state.json"))
+
+        def start(t, role, art, *fills):
+            args = [rt, "start", t, role, art]
+            for f in fills:
+                args += ["--fills", f, "--expects", wait]
+            return run(args)
+
+        def step(t, role, art, text, *fills):
+            r = start(t, role, art, *fills)
+            if r.returncode == 0:
+                put(t, art, text)
+                run([rt, "done", t])
+            return r
+
+        def finish(t, name, text):
+            put(t, name, text)
+            return run([rt, "done", t])
+
+        t = new_task("flow")
+        r = start(t, "market-analyze", "src-a.md")
+        expect("порядок: шаг без --fills не начинается", r.returncode == 1 and "--fills" in r.stdout, r.stdout)
+        r = run([rt, "start", t, "market-analyze", "src-a.md", "--fills", "цены", "--expects", "что-то"])
+        expect("порядок: расплывчатое короткое ожидание не принимается", r.returncode == 1 and "--expects" in r.stdout, r.stdout)
+        r = run([rt, "gate", t, "1", "дал"])
+        expect("порядок: самооценки больше нет — команды gate нет", r.returncode == 2, r.stdout)
+        for name in ("review-final.md", "review-final-3.md"):
+            r = start(t, "meaning-review", name, "проверка")
+            expect("порядок: %s обычным шагом не завести" % name, r.returncode == 1 and "route.py review" in r.stdout, r.stdout)
+        step(t, "b2b-consultant", "01-review.md", "# Разбор\n" + "Слабое место: сроки. " * 30 +
+             "\n## ОПОРНЫЕ ВЫВОДЫ\nОПОРНЫЙ 1: цены выше — если неверно: другой вывод\n", "подготовка")
+        r = start(t, "research-report", "06-research.md", "цены", "сроки")
+        expect("опорные: пока не проверены, сборку документа не начать",
+               r.returncode == 1 and "опорный вывод 1 не проверен" in r.stdout, r.stdout)
+        r = step(t, "market-analyze", "src-a.md", "# Цены\n" + fact + "\n" + pad, "цены")
+        expect("опорные: обычный шаг до их проверки разрешён", r.returncode == 0, r.stdout)
+        step(t, "meaning-review", "review-anchor-1.md", "# Проверка\nАртефакт: 01-review.md\n" + pad, "проверка")
+        doc = "# Итог\n" + fact + "\nСроки названы только для одной группы клиентов.\n" + pad
+        r = step(t, "research-report", "06-research.md", doc, "цены", "сроки")
+        expect("опорные: после проверки сборка начинается", r.returncode == 0, r.stdout)
+
+        first = ("# Проверка\nАртефакт: 06-research.md\nС-01 [блок] Сила — сроки шире источника\n"
+                 "С-02 [блок] Опора — цены без периода\n" + pad + "\n")
+        parts_ok = "ЧАСТЬ «цены»: заполнено — «%s»\nЧАСТЬ «сроки»: частично — нет сроков второй группы\n" % fact
+        r = run([rt, "fix", t, "поправил формулировку в итоговом документе"])
+        expect("проверка: исправление до проверки не записывается", r.returncode == 1, r.stdout)
+        r = run([rt, "review", t, "06-research.md"])
+        expect("проверка: имя файла задаёт скрипт", r.returncode == 0 and "review-final.md" in r.stdout, r.stdout)
+        r = finish(t, "review-final.md", "# Проверка\nАртефакт: 06-research.md\n" + pad + "\n")
+        expect("проверка: без строк о частях не принимается", r.returncode == 1 and "по части «цены»" in r.stdout
+               and "Периметр: " not in r.stdout, r.stdout)
+        run([rt, "retry", t])
+        r = finish(t, "review-final.md", first + parts_ok.replace(fact, "этого текста в документах задачи нет совсем"))
+        expect("проверка: выдуманный фрагмент «заполнено» не принимается",
+               r.returncode == 1 and "без дословного фрагмента" in r.stdout, r.stdout)
+        r = run([rt, "retry", t])
+        expect("тупик: после двух неудачных попыток третьей нет", r.returncode == 1 and "не удалась 2 раза" in r.stdout, r.stdout)
+        errs = "\n".join(gates.ready_errors(t, state(t), read_in(t, "00-tz.md")))
+        expect("тупик: без удавшейся проверки не требуют невозможного, а требуют «Не закрыто»",
+               "route.py review →" not in errs and "Не закрыто" in errs, errs)
+
+        t = new_task("named")
+        step(t, "research-report", "05-answer.md", doc + "\nСпрос вырос на 37% [F-001], см. П-2.\n", "цены", "сроки")
+        before = len(state(t)["steps"])
+        r = run([rt, "review", t, "05-answer.md"])
+        expect("документ на руки: под любым именем без опор и со служебными номерами на проверку не уходит, вызов цел",
+               r.returncode == 1 and "числа 37% нет опоры" in r.stdout and "id источника" in r.stdout
+               and "внутренний номер" in r.stdout and len(state(t)["steps"]) == before, r.stdout)
+        put(t, "05-answer.md", doc)
+        r = run([rt, "review", t, "05-answer.md"])
+        expect("документ на руки: чистый документ под своим именем уходит на проверку",
+               r.returncode == 0 and "review-final.md" in r.stdout, r.stdout)
+        finish(t, "review-final.md", "# Проверка\nАртефакт: 05-answer.md\n" + parts_ok + pad + "\n")
+        put(t, "05-answer.md", doc + "\nПосле проверки дописано: отток 12%.\n")
+        run([rt, "fix", t, "дописал строку про отток после проверки"])
+        r = run([rt, "ready", t])
+        expect("документ на руки: правка после проверки без опоры ловится готовностью",
+               "check_trace.py — ошибки" in r.stdout, r.stdout)
+        r = run([rt, "review", t])
+        expect("документ на руки: и повторную проверку с такой правкой не начать",
+               r.returncode == 1 and "12%" in r.stdout, r.stdout)
+
+        t = new_task("report")
+        step(t, "research-report", "06-research.md", doc + "\nСоседи берут плату: «%s» [F-001].\n" % fact, "цены", "сроки")
+        r = run([os.path.join(HERE, "check_readable.py"), os.path.join(t, "06-research.md"),
+                 "--delivered", "06-research.md"])
+        expect("документ на руки: отчёту с id по его контракту это не ошибка", r.returncode == 0, r.stdout)
+
+        t = new_task("flow2")
+        step(t, "research-report", "06-research.md", doc, "цены", "сроки")
+        run([rt, "review", t, "06-research.md"])
+        r = finish(t, "review-final.md", first + parts_ok)
+        expect("проверка: полная форма принята", r.returncode == 0, r.stdout)
+        r = run([rt, "review", t])
+        expect("круг: без записанного исправления повторной проверки нет",
+               r.returncode == 1 and "ничего не исправлено" in r.stdout, r.stdout)
+        r = start(t, "market-analyze", "src-b.md", "сроки")
+        expect("круг: после проверки других шагов нет", r.returncode == 1 and "только исправление" in r.stdout, r.stdout)
+        put(t, "06-research.md", doc.replace("только для одной группы клиентов", "только для малых клиентов"))
+        errs = "\n".join(gates.ready_errors(t, state(t), read_in(t, "00-tz.md")))
+        expect("круг: незаписанная правка после проверки поймана", "изменён после последней записи" in errs, errs)
+        calls = len([s for s in state(t)["steps"] if s["role"] != "orchestrator"])
+        r = run([rt, "fix", t, "сузил формулировку о сроках до малых клиентов"])
+        expect("круг: правка оркестратора записана без вызова",
+               r.returncode == 0 and len([s for s in state(t)["steps"] if s["role"] != "orchestrator"]) == calls, r.stdout)
+        r = run([rt, "review", t])
+        listed = read_in(t, "checks/recheck.md")
+        expect("круг: повторной проверке даны замечания и изменённые строки, а не весь документ",
+               r.returncode == 0 and "review-final-2.md" in r.stdout and "С-01" in listed and "для малых клиентов" in listed
+               and "# Итог" not in listed, listed[:700])
+        r = finish(t, "review-final-2.md", "# Повторная\nАртефакт: 06-research.md\nС-01: снято\n" + pad + "\n")
+        expect("круг: по каждому замечанию нужен ответ", r.returncode == 1 and "С-02" in r.stdout, r.stdout)
+        run([rt, "retry", t])
+        r = finish(t, "review-final-2.md", "# Повторная\nАртефакт: 06-research.md\nС-01: снято\n"
+                   "С-02: осталось — периода всё ещё нет\n" + pad + "\n")
+        expect("круг: повторная проверка принята", r.returncode == 0, r.stdout)
+        r = run([rt, "review", t])
+        expect("круг: третьей проверки нет", r.returncode == 1 and "третьей нет" in r.stdout, r.stdout)
+        tzt = read_in(t, "00-tz.md")
+        why = lambda: "\n".join(gates.ready_errors(t, state(t), tzt))
+        expect("сдача: незакрытое без раздела «Не закрыто» не сдаётся", "нет раздела «Не закрыто»" in why(), why())
+        put(t, "08-handoff.md", "# Сдача\n## Не закрыто\n- Что-то осталось.\n")
+        errs = why()
+        expect("сдача: названы должны быть часть и неснятое замечание, а снятое не требуется",
+               "часть «сроки»" in errs and "С-02" in errs and "С-01" not in errs, errs)
+        put(t, "08-handoff.md", "# Сдача\n## Не закрыто\n- Часть «сроки» неполна: версия — раз в квартал, шаг — спросить "
+            "поддержку.\n- У цен не назван период, за который они взяты. <!-- С-02 -->\n")
+        errs, notes = why(), "; ".join(gates.draft_notes(t, state(t), tzt))
+        expect("сдача: с названным незакрытым выходит черновиком",
+               errs == "" and "С-02" in notes and "сроки" in notes, errs + notes)
+        put(t, "06-research.md", read_in(t, "06-research.md") + "Новый вывод после проверки.\n")
+        run([rt, "fix", t, "дописал вывод после повторной проверки"])
+        expect("сдача: правка после последней проверки должна быть названа непроверенной", "не проверено" in why(), why())
+        put(t, "review-final-2.md", "переписано оркестратором\n")
+        expect("сдача: правка файла проверяющего поймана", "менялся после того" in why(), why())
+        expect("доска: составляющая человека важнее служебного слова",
+               gates.match("Проверка", ["цены", "проверка"]) == "проверка")
+        expect("доска: ТЗ без составляющих правилами доски не проверяется",
+               gates.ready_errors(t, {"steps": []}, "ТЗ\nТИП ВЫХОДА: гипотезы\n") == [])
+    finally:
+        shutil.rmtree(proj, ignore_errors=True)
+
+
+def own_work_tests(t, gates):
+    """Идеи человека и опорные выводы смотрит не автор."""
+    os.makedirs(t)
+
+    def put(name, text):
+        open(os.path.join(t, name), "w", encoding="utf-8").write(text)
+
+    def done_step(n, role, art, fills="проверка"):
+        return {"n": n, "role": role, "artifact": art, "status": "done", "parts": [{"fills": fills, "expects": ["x" * 40]}]}
+
+    st = {"steps": []}
+    expect("страховки: без идей человека проверка по сути не требуется", gates.human_ideas_errors(t, st) == [])
+    put("00-hypotheses-in.md", "1. Идея человека\n")
+    expect("страховки: идеи человека без проверки по сути — поймано", gates.human_ideas_errors(t, st) != [])
+    put("02c-validation.md", "вердикты\n")
+    expect("страховки: файл без шага проверяющего не засчитывается", gates.human_ideas_errors(t, st) != [])
+    st["steps"].append(done_step(1, "hypothesis-validator", "02c-validation.md"))
+    expect("страховки: с шагом проверки по сути идеи человека проходят", gates.human_ideas_errors(t, st) == [])
+    st = {"steps": [done_step(1, "b2b-consultant", "01-review.md", "подготовка")]}
+    put("01-review.md", "# Разбор\n")
+    expect("страховки: разбор без раздела опорных выводов — поймано", gates.anchor_errors(t, st) != [])
+    put("01-review.md", "**ОПОРНЫЕ ВЫВОДЫ** — нет: ответ не держится на одном утверждении\n")
+    expect("страховки: «нет» с причиной принимается", gates.anchor_errors(t, st) == [])
+    put("01-review.md", "## ОПОРНЫЕ ВЫВОДЫ\nважное утверждение без формата\n")
+    expect("страховки: опорные выводы не по формату — поймано", gates.anchor_errors(t, st) != [])
+    put("01-review.md", "## ОПОРНЫЕ ВЫВОДЫ\n- ОПОРНЫЙ 1: цены выше — если неверно: другой вывод\n"
+        "- **ОПОРНЫЙ 2:** спрос есть — если неверно: не запускать\n")
+    st["steps"].append(done_step(2, "meaning-review", "review-anchor-1.md"))
+    got = gates.anchor_errors(t, st)
+    expect("страховки: непроверенный опорный вывод назван по номеру", len(got) == 1 and "вывод 2" in got[0], str(got))
+
+
+def step_path_tests():
+    """route.py start: путь артефакта внутри задачи приводится к имени, чужой или внешний — отказ до запуска."""
+    proj = tempfile.mkdtemp(prefix="polygon-path-")
+    try:
+        open(os.path.join(proj, "AGENTS.md"), "w", encoding="utf-8").write("#\n")
+        t = os.path.join(proj, "tasks", "own")
+        os.makedirs(t)
+        seed(t)
+        rt = os.path.join(HERE, "route.py")
+        last = lambda: json.load(open(os.path.join(t, "state.json"), encoding="utf-8"))["steps"]
+        for bad in ("tasks/other/01.md", "../01.md", "/etc/hosts", "tasks/own/../../x.md"):
+            r = run([rt, "start", t, "b2b-consultant", bad])
+            expect("путь шага: «%s» — отказ до запуска" % bad, r.returncode == 1 and not last(), r.stdout)
+        r = run([rt, "start", t, "b2b-consultant", "tasks/own/01-review.md", "--allow", os.path.join(t, "final-trace.md")])
+        expect("путь шага: полный путь внутри задачи приведён к имени, и в масках тоже",
+               r.returncode == 0 and last()[0]["artifact"] == "01-review.md" and last()[0]["allow"] == ["final-trace.md"],
+               r.stdout)
+        open(os.path.join(t, "01-review.md"), "w", encoding="utf-8").write("# Разбор\n" + "Слабое место: сроки. " * 30 + "\n")
+        r = run([rt, "done", t])
+        expect("путь шага: записанный исполнителем файл принят как артефакт шага", "не создан" not in r.stdout, r.stdout)
+    finally:
+        shutil.rmtree(proj, ignore_errors=True)
+
+
+def final_trace_tests(root):
+    """Опоры документа для человека (check_trace.py) и честная отметка неполного чтения PDF (add_source.py)."""
+    add, ct = os.path.join(HERE, "add_source.py"), os.path.join(HERE, "check_trace.py")
+    t = os.path.join(root, "tasks", "ftr")
+    os.makedirs(t)
+
+    def put(name, text):
+        open(os.path.join(t, name), "w", encoding="utf-8").write(text)
+
+    sid = run([add, "--task", t, "--kind", "web", "--location", "https://trace.example.org/a", "--level", "2",
+               "--pub-date", "2024-03-01"],
+              "В опросе 118 посетителей, из них 31 % не знали, когда открыт зал. Посещаемость выросла на 5,6 процента.\n").stdout.strip()
+    put("00-tz.md", "ТЗ\nЗАПРОС: где дорога короче и очередь меньше всего остального\n")
+    doc = ("# Документ 99\n\n1. Из 118 посетителей 31% не знали, когда открыт зал (опрос 2024 года).\n"
+           "Критерий — «где дорога короче и очередь меньше всего остального».\n"
+           "Порог, наш выбор: 15 разговоров до решения.\nПрирост посещаемости 5,6%.\n## Служебные отметки\nправок 55\n")
+    put("06-directions.md", doc)
+    r = run([ct, t])
+    expect("опоры: числа без опоры пойманы, годы, номера и слова из задания — нет",
+           r.returncode == 1 and all("числа %s нет опоры" % x in r.stdout for x in ("118", "31%", "15", "5,6%"))
+           and "2024" not in r.stdout and "99" not in r.stdout and "55" not in r.stdout and "цитата «где" not in r.stdout,
+           r.stdout)
+    good = ("- «Из 118 посетителей 31%% не знали» ← «118 посетителей, из них 31 %% не знали» [%s]\n"
+            "- «15 разговоров до решения» ← наш выбор: столько успеваем за две недели\n"
+            "- «Прирост посещаемости 5,6%%» ← «Посещаемость выросла на 5,6 процента» [%s]\n") % (sid, sid)
+    put("final-trace.md", good)
+    r = run([ct, t])
+    expect("опоры: фрагмент источника с тем же числом и видимый свой выбор проходят",
+           r.returncode == 0 and "с источником 3" in r.stdout and "оценкой 1" in r.stdout, r.stdout)
+    put("final-trace.md", good.replace("«118 посетителей, из них 31 % не знали»", "«118 посетителей, из них 68 % не знали»"))
+    r = run([ct, t])
+    expect("опоры: выдуманный фрагмент источника пойман", r.returncode == 1 and "фрагмента нет в тексте" in r.stdout, r.stdout)
+    put("06-directions.md", doc.replace("31% не знали", "68% не знали"))
+    put("final-trace.md", good.replace("Из 118 посетителей 31% не знали»", "Из 118 посетителей 68% не знали»"))
+    r = run([ct, t])
+    expect("опоры: число в документе расходится с числом в источнике — поймано",
+           r.returncode == 1 and "числа 68% нет опоры" in r.stdout, r.stdout)
+    put("06-directions.md", doc)
+    put("final-trace.md", good + "- «Прирост посещаемости 5,6%» ← расчёт N-9\n")
+    r = run([ct, t])
+    expect("опоры: расчёт, которого нет в реестре чисел, пойман", r.returncode == 1 and "N-9 нет" in r.stdout, r.stdout)
+    put("06-directions.md", doc.replace("Порог, наш выбор: 15", "Всего 15"))
+    put("final-trace.md", good)
+    r = run([ct, t])
+    expect("опоры: свой выбор, не названный в самой строке, не принимается",
+           r.returncode == 1 and "названы в самой строке" in r.stdout, r.stdout)
+    put("06-directions.md", doc + "Пороги — в файле гипотез (02-hypotheses.md) и выгрузке смена_2024-10.csv.\n")
+    put("final-trace.md", good)
+    r = run([ct, t])
+    expect("опоры: цифры в именах файлов числами не считаются", r.returncode == 0, r.stdout)
+    put("06-directions.md", "# Документ\nОчереди бывают только по выходным.\n")
+    put("final-trace.md", "")
+    r = run([ct, t])
+    expect("опоры: документ без единой опоры не проходит вхолостую", r.returncode == 1 and "вхолостую" in r.stdout, r.stdout)
+
+    import csv as _csv
+
+    def read_mark(url, text, *extra):
+        i = run([add, "--task", t, "--kind", "web", "--location", url, "--level", "2", "--pub-date", "2025-01-01",
+                 "--origin", "page"] + list(extra), text).stdout.strip()
+        with open(os.path.join(t, "sources.csv"), encoding="utf-8", newline="") as f:
+            return next(x for x in _csv.DictReader(f) if x["id"] == i)
+
+    body = "Статья про полив комнатных растений зимой. " * 40
+    row = read_mark("https://cut.example.org/a", body + "\npublished_at: x\ntruncated: true\ntotal_chars: 123209\n")
+    expect("прочитано: отметка читалки об обрезке делает источник частичным",
+           row["read"] == "partial" and "обрезан" in row["note"], str(row))
+    row = read_mark("https://cut.example.org/b", body + "\\ntruncated: true\\ntotal_chars: 9\n")
+    expect("прочитано: отметка с переносами, записанными буквами, тоже замечена", row["read"] == "partial", str(row))
+    row = read_mark("https://cut.example.org/c", body + "\ntruncated: false\nthe text was truncated: true story\n")
+    expect("прочитано: полный текст остаётся полным", row["read"] == "full", str(row))
+    row = read_mark("https://doi.org/10.1000/abc", body)
+    expect("прочитано: короткая страница по адресу карточки статьи — только аннотация",
+           row["read"] == "abstract" and "аннотац" in row["note"], str(row))
+    put("final-trace.md", "")
+    put("06-directions.md", "# Документ\nПолив: «Статья про полив комнатных растений зимой» [%s].\n" % row["id"])
+    cq = run([os.path.join(HERE, "check_quotes.py"), t, "06-directions.md"])
+    expect("аннотация: цитата из неё опорой не принимается", cq.returncode == 1 and "только аннотация" in cq.stdout, cq.stdout)
+    r = run([ct, t, "06-directions.md"])
+    expect("аннотация: и в опорах документа на руки тоже", r.returncode == 1 and "вхолостую" in r.stdout, r.stdout)
+    row = read_mark("https://arxiv.org/abs/2501.00001", body + " иначе", "--read", "partial")
+    expect("аннотация: заявленная частичность не делает её опорой", row["read"] == "abstract", str(row))
+    row = read_mark("https://manual.example.org/a", body + " карточка", "--read", "abstract")
+    expect("аннотация: пометка исполнителя принимается", row["read"] == "abstract", str(row))
+    row = read_mark("https://doi.org/10.1000/full", body * 4)
+    expect("прочитано: длинный текст по такому адресу остаётся полным", row["read"] == "full", str(row))
+
+    sys.path.insert(0, HERE)
+    import add_source as _add
+    _add.note_gaps("\f".join(["", "Полная страница с текстом. " * 20, "подписи", "Ещё одна полная страница. " * 20, ""]) + "\f")
+    gaps = list(_add.PDF_GAPS)
+    expect("pdf: страницы без текста найдены по номерам", gaps == [([1, 3, 5], 5)], str(gaps))
+    expect("pdf: номера страниц собираются в диапазоны", _add.page_ranges([1, 2, 4, 5, 6, 7]) == "1–2, 4–7")
+    _add.note_gaps("Полная страница с текстом. " * 20 + "\f")
+    expect("pdf: полностью текстовый файл отмечаться не должен", _add.PDF_GAPS == [])
+
+
+def search_tests():
+    """Памятка о поиске, хук вызова роли с сетью и происхождение веб-текста."""
+    proj = tempfile.mkdtemp(prefix="polygon-search-")
+    try:
+        open(os.path.join(proj, "AGENTS.md"), "w", encoding="utf-8").write("#\n")
+        open(os.path.join(proj, ".polygon-local.json"), "w", encoding="utf-8").write(
+            json.dumps({"web_commands": ["findtool"], "web_mcp_prefixes": ["mcp__finder__"]}))
+        sys.path.insert(0, HERE)
+        import search_note, gates
+        note = search_note.note(proj)
+        expect("поиск: в памятке встроенный поиск и объявленная команда",
+               "WebSearch" in note and "`findtool`" in note and "mcp__finder__" not in note, note)
+        plain = tempfile.mkdtemp(prefix="polygon-search-plain-")
+        expect("поиск: без локальных настроек команды в памятке нет", "findtool" not in search_note.note(plain))
+        shutil.rmtree(plain)
+
+        def call(prompt, role="market-analyze", tool="Agent"):
+            d = {"cwd": proj, "tool_name": tool, "tool_input": {"subagent_type": role, "prompt": prompt}}
+            return run([os.path.join(HERE, "hooks", "guard_writes.py")], json.dumps(d, ensure_ascii=False))
+
+        r = call("Задача tasks/x. Веб — только mcp__finder__search.")
+        expect("поиск: вызов роли с сетью без памятки не проходит", r.returncode == 2 and "памятки" in r.stderr, r.stderr)
+        r = call("Задача tasks/x.\n" + note + "\nСначала загрузи mcp__finder__search.")
+        expect("поиск: памятка есть, но названы инструменты, которых у исполнителя нет", r.returncode == 2
+               and "mcp__finder__" in r.stderr, r.stderr)
+        r = call("Задача tasks/x.\n" + note + "\nПункт GAP 1.")
+        expect("поиск: с памяткой дословно вызов проходит", r.returncode == 0, r.stderr)
+        r = call("Задача tasks/x. Собери документ.", role="b2b-consultant")
+        expect("поиск: роли без сети памятка не нужна", r.returncode == 0, r.stderr)
+        r = call("Найди в интернете расписание электричек.")
+        expect("поиск: вызов не по задаче системы не трогается", r.returncode == 0, r.stderr)
+
+        expect("пробный поиск: без пробы — не годен", not search_note.status(proj)[0])
+        expect("пробный поиск: ответ не по всем способам не записывается", search_note.record(proj, ["WebSearch=да"]) == 2)
+        search_note.record(proj, ["WebSearch=да", "findtool=нет: command not found"])
+        ok, line = search_note.status(proj)
+        expect("пробный поиск: записан, неработающий способ назван", ok and "не работает findtool" in line, line)
+        open(os.path.join(proj, ".polygon-local.json"), "w", encoding="utf-8").write(json.dumps({"web_commands": ["other"]}))
+        expect("пробный поиск: после смены настроек нужен заново", not search_note.status(proj)[0])
+
+        t = os.path.join(proj, "tasks", "src")
+        os.makedirs(t)
+        add = os.path.join(HERE, "add_source.py")
+        raw = lambda *extra: subprocess.run(
+            [sys.executable, add, "--task", t, "--kind", "web", "--level", "1", "--pub-date", "2026-01-01"] + list(extra),
+            input="Клиент пишет, что пробный период кончился без предупреждения.\n", capture_output=True, text=True)
+        r = raw("--location", "https://s.example.org/1")
+        expect("источник: переданный веб-текст без происхождения не принимается", r.returncode != 0 and "--origin" in r.stderr,
+               r.stderr)
+        r = raw("--location", "https://s.example.org/2", "--origin", "search", "--read", "full")
+        rows = open(os.path.join(t, "sources.csv"), encoding="utf-8").read()
+        expect("источник: из поисковой выдачи — всегда фрагмент, и это видно в реестре",
+               r.returncode == 0 and "snippet" in rows and "текст из поисковой выдачи" in rows, r.stderr + rows)
+        sid = r.stdout.strip()
+        open(os.path.join(t, "08-handoff.md"), "w", encoding="utf-8").write("# Сдача\nКлиенты жалуются [%s].\n" % sid)
+        tz = "TO-BE: х\n  — вывод: что узнали\n"
+        expect("источник: опора на выдачу попадает в пометки черновика", gates.search_only(t) == [sid], str(gates.search_only(t)))
+        errs = "\n".join(gates.ready_errors(t, {"steps": []}, tz))
+        expect("источник: без раздела «Не закрыто» такая сдача не проходит", "нет раздела «Не закрыто»" in errs, errs)
+        open(os.path.join(t, "08-handoff.md"), "a", encoding="utf-8").write("## Не закрыто\n- Часть «вывод» не проверено.\n")
+        errs = "\n".join(gates.ready_errors(t, {"steps": []}, tz))
+        expect("источник: молчать о выдаче нельзя", "из поисковой выдачи (%s)" % sid in errs, errs)
+        open(os.path.join(t, "08-handoff.md"), "a", encoding="utf-8").write("- Слова клиентов взяты из поисковой выдачи.\n")
+        errs = "\n".join(gates.ready_errors(t, {"steps": []}, tz))
+        expect("источник: названное принимается", "поисковой выдачи (" not in errs, errs)
+    finally:
+        shutil.rmtree(proj, ignore_errors=True)
 
 
 def roles_tests():
@@ -2055,11 +2234,28 @@ def trace_tests():
             asst("p0", "2026-10-18T09:00:00Z", 999)
             + line(type="user", timestamp="2026-10-18T09:10:00Z", message={"role": "user", "content": "диспетчер, задача tasks/trc"})
             + asst("p1", "2026-10-18T09:11:00Z", 100)
+            + line(type="assistant", timestamp="2026-10-18T09:11:30Z", message={"role": "assistant", "content": [
+                {"type": "tool_use", "name": "Bash", "input": {"command": "T=tasks/trc; python3 scripts/route.py done $T 1"}}]})
             + line(type="assistant", timestamp="2026-10-18T09:12:00Z", isSidechain=True,
                    message={"id": "p2", "model": "x", "usage": {"output_tokens": 7777}}))
         run([hook], json.dumps({"hook_event_name": "Stop", "cwd": proj, "session_id": "s1", "transcript_path": main}))
         m = json.load(open(os.path.join(task, "trace-main.json"), encoding="utf-8")).get("s1", {})
         expect("трасса: основная сессия — с первого упоминания задачи и без побочных веток", m.get("out") == 100, str(m))
+
+        talk = os.path.join(proj, "talk.jsonl")
+        open(talk, "w", encoding="utf-8").write(
+            line(type="user", timestamp="2026-10-18T09:10:00Z", message={"role": "user", "content": "разбери tasks/trc"})
+            + line(type="assistant", timestamp="2026-10-18T09:11:00Z", message={"id": "t1", "model": "x",
+                   "usage": {"output_tokens": 5000}, "content": [{"type": "tool_use", "name": "Bash", "input": {
+                       "command": "python3 scripts/route.py ready tasks/trc; grep 'route.py start' x.md"}}]}))
+        sj = os.path.join(task, "trace-main.json")
+        old = json.load(open(sj, encoding="utf-8"))
+        old["s2"] = {"out": 5000}
+        open(sj, "w", encoding="utf-8").write(json.dumps(old))
+        run([hook], json.dumps({"hook_event_name": "Stop", "cwd": proj, "session_id": "s2", "transcript_path": talk}))
+        m2 = json.load(open(sj, encoding="utf-8"))
+        expect("трасса: сессия, где задачу только читают, в расход не идёт, и прежний ошибочный счёт убирается",
+               "s2" not in m2 and "s1" in m2, str(m2))
 
         ts = os.path.join(HERE, "trace_summary.py")
         r = run([ts, task, "--since", "0"])
@@ -2081,48 +2277,25 @@ def trace_tests():
         tz = "ТИР:        Tier 1 — и бюджет шагов: 8\nТИП ВЫХОДА: гипотезы\nРЕЖИМ:      обычный\n            пробный прогон: нет\n"
         open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(tz)
         ce = os.path.join(HERE, "cost_estimate.py")
-        r = run([ce, cst, "--detail"])
-        expect("цена: вызовы по структуре маршрута — свободная часть 10, резерв 18, потолок 37 (углубление пачками по 3)",
-               r.returncode == 0 and "~28 вызовов" in r.stdout and "резерв 18" in r.stdout and "потолок 37" in r.stdout, r.stdout)
-        expect("цена: продолжительность словами, ни минут, ни токенов не обещается (токены только в --detail и в трассе)",
-               "прогон " in r.stdout and "время и токены не обещаем" in r.stdout and
-               "млн токенов" not in r.stdout and " минут" not in r.stdout, r.stdout)
-        open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(tz.replace("ТИП ВЫХОДА: гипотезы", "ТИП ВЫХОДА: разбор / гипотезы"))
-        open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(tz + "            новые идеи: да\n")
         r = run([ce, cst])
-        expect("цена: с заказом новых идей — плюс вызов на отсев", "~29 вызовов" in r.stdout and "резерв 19" in r.stdout, r.stdout)
-        open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(tz.replace("ТИП ВЫХОДА: гипотезы", "ТИП ВЫХОДА: разбор / гипотезы"))
-        base_tz = tz + "            новые идеи: нет\n"
-        open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(base_tz + "НАГРУЗКА:   уровень: авто\n")
-        c0 = run([ce, cst]).stdout
-        open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(base_tz.replace("новые идеи: нет", "новые идеи: нет · линзы: 2") + "НАГРУЗКА:   уровень: авто\n")
-        c2 = run([ce, cst]).stdout
-        n0, n2 = re.search(r"~(\d+) вызов", c0), re.search(r"~(\d+) вызов", c2)
-        expect("цена: линзы из ТЗ (РЕЖИМ: линзы: 2) добавляют вызовы, без строки линз нет",
-               bool(n0 and n2) and int(n2.group(1)) == int(n0.group(1)) + 2, c0 + c2)
-        res_tz = base_tz.replace("ТИП ВЫХОДА: гипотезы", "ТИП ВЫХОДА: исследование").replace("Tier 1", "Tier 2")
-        nums = {}
-        for lv in ("авто", "лёгкий"):
-            open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(res_tz + "НАГРУЗКА:   уровень: %s\n" % lv)
-            m_ = re.search(r"~(\d+) вызов", run([ce, cst]).stdout)
-            nums[lv] = int(m_.group(1)) if m_ else -1
-        expect("цена: исследование — auto дешевле v1; снятый уровень «лёгкий» считается как v1",
-               0 < nums["авто"] < nums["лёгкий"], str(nums))
-        open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(tz.replace("ТИП ВЫХОДА: гипотезы", "ТИП ВЫХОДА: разбор / гипотезы"))
+        expect("цена: потолок вызовов и запас, без обещаний времени и токенов",
+               r.returncode == 0 and "потолок 12 вызовов" in r.stdout and "из них 4 в запасе" in r.stdout
+               and "время и токены не обещаем" in r.stdout and " минут" not in r.stdout, r.stdout)
+        open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(tz + "ЦЕНА: потолок 20 вызовов исполнителей, из них 4 в запасе\n")
         r = run([ce, cst])
-        expect("цена: тип выхода не выбран — отказ, а не догадка", r.returncode == 1 and "ТИП ВЫХОДА" in r.stdout, r.stdout)
+        expect("цена: потолок, названный человеком, сохраняется", "потолок 20 вызовов" in r.stdout, r.stdout)
         open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(tz)
         price = run([ce, cst]).stdout
         open(os.path.join(cst, "00-tz.md"), "w", encoding="utf-8").write(tz + price)
         open(os.path.join(cst, "trace.jsonl"), "w", encoding="utf-8").write(
             "".join(line(ts=1, agent_id="d%d" % i, role="document-mapper", out=10) for i in range(3)))
         r = run([ce, cst, "--left"])
-        expect("остаток: потрачено 3, резерв впереди 15, свободных 19",
-               "Потрачено: 3 вызова" in r.stdout and "резерв впереди 15" in r.stdout and "до потолка 19" in r.stdout, r.stdout + price)
+        expect("остаток: потрачено 3, в запасе 4, свободных 5",
+               "Потрачено: 3 вызова" in r.stdout and "в запасе впереди 4" in r.stdout and "до потолка 5" in r.stdout, r.stdout + price)
         r = run([os.path.join(HERE, "trace_summary.py"), cst, "--save"])
         c = json.load(open(os.path.join(cst, "checks", "cost.json"), encoding="utf-8"))
-        expect("сдача: cost.json с оценкой и фактом", c.get("estimate_calls") == 28 and c.get("calls") == 3
-               and "из ~28" in r.stdout, r.stdout)
+        expect("сдача: cost.json с оценкой и фактом", c.get("estimate_calls") == 12 and c.get("calls") == 3
+               and "из ~12" in r.stdout, r.stdout)
         open(os.path.join(cst, "01-review.md"), "w", encoding="utf-8").write("# Разбор\n\n" + "Разрыв логики между первым запуском и использованием. " * 10 + "\n")
         r = run([os.path.join(HERE, "check_step.py"), cst, "01-review.md", "--since", "0"])
         expect("шаг: под строкой проверок — строка «Расход»", "\nРасход: 3 вызова" in r.stdout, r.stdout)
@@ -2193,16 +2366,10 @@ def forecast_tests(root):
     expect("нострадамус: «На чём» с полем из источника проходит", r.returncode == 0, r.stdout)
     w(versions)
     r = run([cf, d])
-    expect("нострадамус: новые идеи заказаны, а режим «только версии» — поймано", r.returncode == 1 and "заказаны" in r.stdout, r.stdout)
-    tz = open(os.path.join(d, "00-tz.md"), encoding="utf-8").read()
-    open(os.path.join(d, "00-tz.md"), "w", encoding="utf-8").write(tz.replace("новые идеи: да", "новые идеи: нет"))
-    r = run([cf, d])
-    expect("нострадамус: «только версии» без заказа проходит", r.returncode == 0, r.stdout)
-    w(good)
-    r = run([cf, d])
-    expect("нострадамус: новые идеи без заказа и без сплошного «сузить» — пойманы", r.returncode == 1 and "не заказаны" in r.stdout, r.stdout)
+    expect("нострадамус: «только версии» без сплошного «сузить» проходит", r.returncode == 0, r.stdout)
     open(os.path.join(d, "02c-validation.md"), "w", encoding="utf-8").write(
         "ГИПОТЕЗА 1 — а\nВердикт:    сузить\n\nГИПОТЕЗА 2 — б\nВердикт:    не держится\n")
+    w(good)
     r = run([cf, d])
     expect("нострадамус: все вердикты «сузить / не держится» — новые идеи обязательны и проходят", r.returncode == 0, r.stdout)
     w(versions)
@@ -2214,12 +2381,13 @@ def forecast_tests(root):
     outside = "РЕЖИМ: вне гипотез\n\n## НОВЫЕ ИДЕИ\n" + idea.replace("   Суть:", "   Повод: У-3 — лишнее в ведении задачи\n   Суть:") % (1, 1)
     w(outside)
     r = run([cf, d])
-    expect("нострадамус: режим «вне гипотез» вне валидации — пойман", r.returncode == 1 and "только в типе «валидация»" in r.stdout, r.stdout)
+    expect("нострадамус: режим «вне гипотез» вне разбора идеи — пойман", r.returncode == 1 and "только при разборе идеи" in r.stdout, r.stdout)
     v = os.path.join(root, "tasks", "fct-val")
     os.makedirs(v)
     open(os.path.join(v, "00-tz.md"), "w", encoding="utf-8").write("ТЗ\n\nGAP:\n  1. Держатся ли гипотезы [ключевой]\nТИП ВЫХОДА: валидация\n")
     open(os.path.join(v, "02c-validation.md"), "w", encoding="utf-8").write("У-3 — нет данных\nСкорее: лишнее в ведении задачи\n")
     wv = lambda name, t: open(os.path.join(v, name), "w", encoding="utf-8").write(t)
+    wv("00-hypotheses-in.md", "1. идея\n")
     wv("log.md", "# Лог\n\nШАГ 5 — project-analyst\n")
     r = run([cf, v])
     expect("вне гипотез: в логе нет строки «Вне гипотез» — поймано", r.returncode == 1 and "Вне гипотез" in r.stdout, r.stdout)
@@ -2560,10 +2728,7 @@ def model_tests(root):
     open(os.path.join(d0, "02-hypotheses.md"), "w", encoding="utf-8").write("### Г-1 — бонус\n- **Суть:** x\n")
     open(os.path.join(d0, "00m-schema.txt"), "w", encoding="utf-8").write("row: Малые команды\nfeature: Причины\n")
     r = run([cc, d0])
-    expect("цепочка: строгий уровень (нет профиля) без модели — ошибка", r.returncode == 1 and "00m-model.json" in r.stdout, r.stdout)
-    open(os.path.join(d0, "state.json"), "w", encoding="utf-8").write(json.dumps({"profile": {"level": "work"}}))
-    r = run([cc, d0])
-    expect("цепочка: уровень work — модель не строится, проверка пропущена", r.returncode == 0 and "пропущена" in r.stdout, r.stdout)
+    expect("цепочка: без модели предмета проверка пропущена", r.returncode == 0 and "пропущена" in r.stdout, r.stdout)
     d = os.path.join(root, "tasks", "mdl")
     os.makedirs(os.path.join(d, "sources", "raw"))
     open(os.path.join(d, "sources.csv"), "w", encoding="utf-8").write(
@@ -3084,6 +3249,12 @@ def main():
         trace_tests()
         roles_tests()
         route_tests()
+        search_tests()
+        review_flow_tests()
+        sys.path.insert(0, HERE)
+        import gates
+        own_work_tests(os.path.join(root, "tasks", "own-work"), gates)
+        step_path_tests()
         tally_tests()
         carry_tests()
         profile_tests()
@@ -3104,8 +3275,8 @@ def main():
         field_tests(root)
         refute_tests(root)
         process_tests(root)
-        width_tests(root)
         result_tests(root)
+        final_trace_tests(root)
         knowledge_tests(root)
         map_tests(root)
         model_tests(root)

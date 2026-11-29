@@ -3,7 +3,7 @@
 
   python3 scripts/check_effort.py tasks/<папка>
 
-Перед сдачей типов «гипотезы», «план проверки», «ТЗ на доработку», «исследование»:
+Перед сдачей любой задачи:
 1. Каждый ключевой пункт GAP (и GAP 1), у которого в ТЗ ответ помечен «веб», при «ВЕБ: да» получил хотя бы один
    ход к источнику данных — шаг в логе со строкой «Пункт GAP: GAP k …». Иначе нужна строка лога
    «Без хода: GAP k — <причина>». «Нет данных», «мало данных», «данных не хватает», «экономия», «бюджет», «шагов»
@@ -11,22 +11,18 @@
    «свободных вызовов нет» в логе): тогда пропуск — предупреждение, а не ошибка.
 2. Часть сдачи для человека (08-handoff.md до «## Служебное») начинается с раздела «Что я рекомендую сделать»:
    в нём названы цена, первый шаг и условие отказа, а у каждой рекомендации (пункт «1.», «2.» …) — «Отвечает на:»
-   (вопрос человека словами) и «Почему:» (что выяснили). Связь пишет оркестратор в 08-service.md, раздел
-   «Рекомендации и пункты»: строка таблицы «| N | GAP k | GAP m, GAP n |» — номер рекомендации, на какой пункт
-   отвечает, на каких закрытых пунктах стоит. Каждый ключевой пункт GAP — в «отвечает» хотя бы у одной рекомендации;
-   «стоит на» не пусто, и каждый названный пункт закрыт в логе (строка «Закрыто: GAP …»). Рекомендация,
-   которая не отвечает на вопрос и не опирается на закрытое, — плохой вывод: ошибка. Первая рекомендация, которая
+   (вопрос человека словами) и «Почему:» (что выяснили). На каком пункте GAP стоит рекомендация,
+   скрипт не сверяет: служебная таблица заполнялась под проверку, а не по смыслу. Первая рекомендация, которая
    начинается с запроса данных («запросить», «выгрузка», «собрать данные»), — предупреждение: запрос данных идёт
    в «Что нужно, чтобы двигаться дальше». Если итоговые вердикты (последний из 02d-validation2.md,
    02c-validation.md) все «сузить» или «не держится», в сдаче есть и раздел «Что нужно, чтобы двигаться дальше»
    (запросы данных и дешёвые замены) — после рекомендации, а не вместо неё.
-3. В разделе «А ещё есть идеи» сдачи — не больше ЁМКОСТЬ + 1 идей (строки-пункты); остальные — одной строкой
+3. В разделе «А ещё есть идеи» сдачи — не больше ёмкость + 1 идей (строки-пункты); остальные — одной строкой
    «В очереди: …».
 
-Тип «разбор», «валидация» и «вердикты по проверке» не проверяются: в валидации на каждое утверждение в веб ходит
-сама проверка по сути. Ошибка — код возврата 1. Отчёт: tasks/<папка>/checks/effort.md.
+Ошибка — код возврата 1. Отчёт: tasks/<папка>/checks/effort.md.
 
-Функции capacity, ideas_ordered, final_verdicts, all_narrowed, ideas_required берут check_forecast.py,
+Функции capacity, final_verdicts, all_narrowed берут check_forecast.py,
 check_readable.py и cost_estimate.py.
 """
 import os
@@ -38,7 +34,6 @@ sys.path.insert(0, HERE)
 from check_path import gap_answers, gap_items, web_field  # noqa: E402
 from check_log_sources import SOURCES, STEP, field  # noqa: E402
 
-CHECKED = ("гипотезы", "план проверки", "ТЗ на доработку", "исследование")
 VERDICT = re.compile(r"^\s*Вердикт\s*:\s*(держится на бумаге|сузить|не держится)", re.M | re.I)
 BAD_REASON = re.compile(r"нет данных|данных нет|мало данных|данных не хват|недостаточно данных|эконом|бюджет|шаг",
                         re.I)
@@ -48,7 +43,6 @@ FIRST_PARTS = (("цены", re.compile(r"(?<![а-яё])цен\w*|стоимос�
                ("первого шага", re.compile(r"первый шаг|шаг:", re.I)),
                ("условия отказа", re.compile(r"откаж|отказ|убь[её]т|снима", re.I)))
 MORE = "А ещё есть идеи"
-LINKS = "Рекомендации и пункты"
 DATA_FIRST = re.compile(r"^\W*(запрос\w*|выгрузк\w*|собрать данные|получить данные)", re.I)
 
 
@@ -65,15 +59,13 @@ def tz_field(tz, name):
     return m.group(1).strip() if m else ""
 
 
+DEFAULT_CAPACITY = 2
+
+
 def capacity(tz):
-    """ЁМКОСТЬ: N проверок за 2 недели → N; поля нет — None."""
-    m = re.search(r"(\d+)", tz_field(tz, "ЁМКОСТЬ"))
-    return int(m.group(1)) if m else None
-
-
-def ideas_ordered(tz):
-    """Человек заказал новые идеи: РЕЖИМ … «новые идеи: да»."""
-    return bool(re.search(r"новые идеи:\s*да", tz_field(tz, "РЕЖИМ"), re.I))
+    """Сколько проверок за 2 недели человек запустит: «проверок за 2 недели: N» в «РЕШЕНО ВАМИ», иначе 2."""
+    m = re.search(r"проверок за 2 недели\s*[—:-]?\s*(\d+)", tz_field(tz, "РЕШЕНО ВАМИ"))
+    return int(m.group(1)) if m else DEFAULT_CAPACITY
 
 
 def final_verdicts(task):
@@ -90,20 +82,9 @@ def all_narrowed(task):
     return bool(v) and all(x in ("сузить", "не держится") for x in v)
 
 
-def ideas_required(task):
-    """Новые идеи у Нострадамуса: по заказу человека или когда все вердикты «сузить / не держится»."""
-    return ideas_ordered(read(os.path.join(task, "00-tz.md"))) or all_narrowed(task)
-
-
 def outside_required(task):
     """Валидация: оркестратор записал «Вне гипотез: да» — есть версия, в которую не целится ни одна гипотеза человека."""
     return bool(re.search(r"^\s*Вне гипотез\s*:\s*да\b", read(os.path.join(task, "log.md")), re.I | re.M))
-
-
-def output_type(tz):
-    v = tz_field(tz, "ТИП ВЫХОДА").lower()
-    found = [t for t in CHECKED + ("разбор", "валидация", "вердикты по проверке", "карта направлений") if t.lower() in v]
-    return found[0] if len(found) == 1 else None
 
 
 def free_exhausted(task, log):
@@ -112,12 +93,11 @@ def free_exhausted(task, log):
     try:
         import cost_estimate as ce
         tz = read(os.path.join(task, "00-tz.md"))
-        line = ce.tz_field(tz, "ЦЕНА")
-        res, ceil = re.search(r"резерв (\d+)", line), re.search(r"потолок (\d+)", line)
-        if not (res and ceil) or not os.path.exists(os.path.join(task, "trace.jsonl")):
+        ceiling, reserve = ce.limits(tz)
+        if not ceiling or reserve is None or not os.path.exists(os.path.join(task, "trace.jsonl")):
             return False
         n, _, done = ce.spent(task)
-        return int(ceil.group(1)) - n - max(0, int(res.group(1)) - done) <= 0
+        return ceiling - n - max(0, reserve - done) <= 0
     except Exception:
         return False
 
@@ -165,36 +145,9 @@ def recommendations(body):
             for i, m in enumerate(heads)]
 
 
-def gap_numbers(text):
-    """Номера пунктов из «GAP 1, 2 и 4», «GAP 1, GAP 3»."""
-    got = set()
-    for m in re.finditer(r"GAP\s*(\d+(?:\s*(?:,|и)\s*(?:GAP\s*)?\d+)*)", text):
-        got.update(int(n) for n in re.findall(r"\d+", m.group(1)))
-    return got
-
-
-GAP_REF = re.compile(r"GAP\s*(\d+(?:\s*(?:,|и)\s*(?:GAP\s*)?\d+)*)")
-NOT_CLOSED = re.compile(r"не\s+закрыт|частичн|открыт", re.I)
 WEB_NEG = re.compile(r"(в сети|в вебе|в интернете|в открытых источник)", re.I)
 NEG = re.compile(r"\b(не|ни|нет)\b", re.I)
 WEB_MARK = re.compile(r"\[F-\d+\]|\([^)]*\w\.[a-zа-я]{2,}[^)]*\)|08-sources", re.I)
-
-
-def closed_gaps(log):
-    """Пункты из строк «Закрыто:», кроме тех, рядом с которыми «не закрыт», «частично», «открыт»
-    (до номера — в своём куске строки, после — до «;», «.» или следующего упоминания GAP)."""
-    got = set()
-    for line in re.findall(r"^\s*Закрыто\s*:(.*)$", log, re.M):
-        refs = list(GAP_REF.finditer(line))
-        for i, m in enumerate(refs):
-            start = max(line.rfind(";", 0, m.start()), line.rfind(". ", 0, m.start()),
-                        refs[i - 1].end() if i else -1) + 1
-            end = refs[i + 1].start() if i + 1 < len(refs) else len(line)
-            stop = re.search(r";|\.(\s|$)", line[m.end():end])
-            tail = line[m.end():m.end() + stop.start()] if stop else line[m.end():end]
-            if not NOT_CLOSED.search(line[start:m.start()]) and not NOT_CLOSED.search(tail[:60]):
-                got.update(int(n) for n in re.findall(r"\d+", m.group(1)))
-    return got
 
 
 def web_negatives(text):
@@ -203,49 +156,8 @@ def web_negatives(text):
             if WEB_NEG.search(s) and NEG.search(s) and not WEB_MARK.search(s)]
 
 
-def link_errors(task, tz, log, recs, warns):
-    """Таблица «Рекомендации и пункты» в 08-service.md: каждая рекомендация отвечает на пункт и стоит на закрытом."""
-    if not recs:
-        return ["в разделе «%s» нет пунктов «1.», «2.» …" % FIRST]
-    table = section(read(os.path.join(task, "08-service.md")), LINKS)
-    if table is None:
-        return ["в 08-service.md нет раздела «%s»: какой пункт GAP закрывает каждая рекомендация и на чём стоит" % LINKS]
-    rows = {}
-    for line in table.splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) >= 3 and cells[0].isdigit():
-            rows[int(cells[0])] = (gap_numbers(cells[1]), gap_numbers(cells[2]))
-    errors, closed, answered = [], closed_gaps(log), set()
-    bases = [rows[n][1] for n in recs if n in rows]
-    if len(bases) > 1 and all(b and b == bases[0] for b in bases):
-        warns.append("«%s»: у всех рекомендаций одна и та же опора (%s) — проверь, что каждая стоит на своём"
-                     % (LINKS, ", ".join("GAP %d" % k for k in sorted(bases[0]))))
-    for n in recs:
-        if n not in rows:
-            errors.append("«%s»: нет строки для рекомендации %d" % (LINKS, n))
-            continue
-        ans, base = rows[n]
-        answered |= ans
-        if not ans:
-            errors.append("рекомендация %d не отвечает ни на один пункт GAP" % n)
-        if not base:
-            errors.append("рекомендация %d не стоит ни на одном закрытом пункте — вывод без аргумента" % n)
-        open_ = sorted(base - closed)
-        if open_:
-            errors.append("рекомендация %d стоит на незакрытых пунктах: %s (в логе нет «Закрыто: GAP …»)"
-                          % (n, ", ".join("GAP %d" % k for k in open_)))
-    missed = [k for k in key_gaps(tz) if k not in answered]
-    if missed:
-        errors.append("ключевые пункты без рекомендации: %s — сдача не отвечает на вопрос человека"
-                      % ", ".join("GAP %d" % k for k in missed))
-    return errors
-
-
 def check(task):
     tz = read(os.path.join(task, "00-tz.md"))
-    kind = output_type(tz)
-    if kind not in CHECKED:
-        return None, [], []
     log = read(os.path.join(task, "log.md"))
     errors, warns = [], []
 
@@ -282,7 +194,8 @@ def check(task):
                                   % (n, "», «".join(lack)))
             if recs and DATA_FIRST.search(re.sub(r"[*_]", "", recs[0][1])):
                 warns.append("рекомендация 1 начинается с запроса данных — запрос данных идёт в «%s»" % NEXT)
-            errors += link_errors(task, tz, log, [n for n, _ in recs], warns)
+            if not recs:
+                errors.append("в разделе «%s» нет пунктов «1.», «2.» …" % FIRST)
         for frag in web_negatives(handoff):
             errors.append("сдача: «%s…» — вывод «в сети нет» без того, где искали: сайт после фразы или ссылка на 08-sources.md"
                           % frag)
@@ -295,7 +208,7 @@ def check(task):
             if n > cap + 1:
                 errors.append("«%s»: %d идей при ёмкости %d — не больше %d, остальные — строкой «В очереди»"
                               % (MORE, n, cap, cap + 1))
-    return kind, errors, warns
+    return True, errors, warns
 
 
 def main():
@@ -303,10 +216,7 @@ def main():
         sys.stderr.write(__doc__)
         return 2
     task = sys.argv[1].rstrip("/")
-    kind, errors, warns = check(task)
-    if kind is None:
-        print("Тип выхода не из проверяемых: проверять нечего.")
-        return 0
+    checked, errors, warns = check(task)
     os.makedirs(os.path.join(task, "checks"), exist_ok=True)
     out = ["# Мало данных — не выход: " + os.path.basename(task), "", "## Ошибки"]
     out += ["- " + e for e in errors] or ["- нет"]

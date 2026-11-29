@@ -31,7 +31,7 @@ def main():
         rows = list(csv.DictReader(f))
     unused = []
     for r in rows:
-        if r["id"] in cited or r.get("read") == "not-read":
+        if r["id"] in cited or r.get("read") in ("not-read", "abstract"):
             continue
         ts = float(r.get("ts") or 0)
         if a.since and ts < a.since:

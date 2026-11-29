@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Проверяет, что документы для людей читаются людьми, а не только системой.
 
-  python3 scripts/check_readable.py tasks/<папка>[/<файл>]
+  python3 scripts/check_readable.py tasks/<папка>[/<файл>] [--delivered <файл>]
+
+Документ на руки — тот, что идёт на финальную проверку (route.py review; до неё его называет --delivered, после —
+строка «Артефакт:» в review-final.md) — проверяется под любым именем. Своих правил у имени нет — действуют те же, что
+для 08-handoff: без id источников, номеров гипотез, имён файлов, внутренних номеров и слов системы («гипотеза» и
+«вердикт» можно); лимит — 5000 слов. Отчёт 06-research.md пишется по своему контракту и этими правилами не проверяется.
 
 Файлы для людей: 07a-analyst.md, 07b-editor.md, 07c-decisions.md (писатель брифа) и 02e-position.md
 (итоговая позиция консультанта) и 06-validation.md (документ валидации), если они есть. Служебный файл 07d-trace.md
@@ -22,11 +27,10 @@
 - 08-handoff.md — сдача для человека, целиком: без слов системы и номеров; раздел «## Что лежит в папке задачи» (таблица
   файлов из handoff_index.py) допускает имена файлов и не входит в число слов. Служебная часть лежит в 08-service.md,
   на языке системы, и не проверяется; раздел «Служебное» внутри 08-handoff.md — ошибка. Лимит слов — по уровню нагрузки
-  (быстро, лёгкий 450, рабочий 650, строгий 900; без профиля 900; тип «валидация» — 1100).
-Если тип выхода «гипотезы» и есть 02e-position.md, а 03-backlog.md нет — ошибка.
+  (быстро, лёгкий 450, рабочий 650, строгий 900; без профиля 900; сдача с разбором идеи (06-validation.md) — 1100).
 
 Лимиты: 07a — до 1600 слов и до 10 задач, 07b — до 1600 слов, 07c — до 500 слов и до 10 пунктов,
-02e — до 450 слов, 06-validation — до 5000 слов, 03-backlog — до 1500 слов и до ЁМКОСТЬ + 1 тестов (строка ЁМКОСТЬ в ТЗ; нет строки — до 12), 08-handoff (часть для
+02e — до 450 слов, 06-validation — до 5000 слов, 03-backlog — до 1500 слов и до ЁМКОСТЬ + 1 тестов (ёмкость из «РЕШЕНО ВАМИ» в ТЗ, по умолчанию 2), 08-handoff (часть для
 человека) — до 900 слов.
 Каждая цитата «…» длиннее 20 знаков в 07b должна дословно стоять в 07d-trace.md (там её проверяет check_quotes).
 
@@ -39,12 +43,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_effort import capacity  # noqa: E402
 from trust_block import mask_trust_block  # noqa: E402
+import gates  # noqa: E402
 
 FILES = ("07a-analyst.md", "07b-editor.md", "07c-decisions.md")
 POSITION = "02e-position.md"
 VALIDATION = "06-validation.md"
 BACKLOG = "03-backlog.md"
 DIRECTIONS = "06-directions.md"
+RESEARCH = "06-research.md"  # отчёт по своему контракту несёт id рядом с фрагментами: его опоры сверяет check_trace
 HANDOFF = "08-handoff.md"
 LIGHT = (VALIDATION, BACKLOG, HANDOFF, DIRECTIONS)
 INTERNAL = re.compile(r"(?<![А-Яа-яA-Za-z])[ПУСD]-\d+\b")
@@ -68,7 +74,6 @@ def read(path):
 
 
 INDEX_HEAD = re.compile(r"^##\s+Что лежит в папке задачи\s*$", re.M)
-LEVEL_LIMITS = {"auto": 650, "light": 450, "work": 650, "strict": 900}  # слов в сдаче для человека по уровню нагрузки
 
 
 def strip_index(text):
@@ -86,18 +91,13 @@ VALIDATION_HANDOFF = 1100  # слов: сдача валидации несёт 
 
 def handoff_limit(task):
     base = LIMITS[HANDOFF]
-    try:
-        import profile_lib
-        if profile_lib.has_profile(task):
-            base = LEVEL_LIMITS.get(profile_lib.load(task)["level"], base)
-    except ImportError:
-        pass
-    if re.search(r"ТИП ВЫХОДА\W*валидация", read(os.path.join(task, "00-tz.md")), re.I):
+    if os.path.exists(os.path.join(task, VALIDATION)):
         base = max(base, VALIDATION_HANDOFF)
     return base
 
 
 def human_part(f, text):
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)  # невидимые метки (номера неснятых замечаний) человек не читает
     if f != HANDOFF:
         return text
     m = re.search(r"^#+\s*Служебное", text, re.M)
@@ -116,10 +116,11 @@ def backlog_rows(text):
 
 
 def main():
-    if len(sys.argv) < 2:
+    argv, delivered = gates.take_delivered(sys.argv[1:])
+    if not argv:
         sys.stderr.write(__doc__)
         return 2
-    arg = sys.argv[1].rstrip("/")
+    arg = argv[0].rstrip("/")
     only = None  # проверка одного файла: check_readable.py tasks/<папка>/08-handoff.md
     if os.path.isfile(arg):
         only, arg = os.path.basename(arg), os.path.dirname(arg) or "."
@@ -129,18 +130,19 @@ def main():
     briefs_needed = bool(present)
     if not present:
         tz = read(os.path.join(task, "00-tz.md"))
-        brief_type = re.search(r"ТИП ВЫХОДА\W*ТЗ на доработку", tz, re.I)
         other = sorted(f for f in os.listdir(task) if re.match(r"07.*\.md$", f) and f != "07d-trace.md")
-        briefs_needed = bool(brief_type or other)
+        briefs_needed = bool(other)
         if other:
             errors.append("брифы лежат под чужим именем (%s): нужны 07a-analyst.md, 07b-editor.md, 07c-decisions.md, 07d-trace.md" % ", ".join(other))
     has_position = os.path.exists(os.path.join(task, POSITION)) and only in (None, POSITION)
     has_validation = os.path.exists(os.path.join(task, VALIDATION)) and only in (None, VALIDATION)
     extra = [f for f in (BACKLOG, HANDOFF, DIRECTIONS) if os.path.exists(os.path.join(task, f)) and only in (None, f)]
     tz_text = read(os.path.join(task, "00-tz.md"))
-    if has_position and BACKLOG not in extra and re.search(r"ТИП ВЫХОДА\W*гипотезы", tz_text, re.I):
-        errors.append("%s: файла нет — финиш типа «гипотезы» без бэклога тестов" % BACKLOG)
-    if not briefs_needed and not has_position and not has_validation and not extra:
+    delivered = delivered or gates.final_target(task)
+    known = FILES + (POSITION, VALIDATION, BACKLOG, HANDOFF, DIRECTIONS, RESEARCH, "07d-trace.md")
+    own = [delivered] if (delivered and delivered not in known and only in (None, delivered)
+                          and os.path.exists(os.path.join(task, delivered))) else []
+    if not briefs_needed and not has_position and not has_validation and not extra and not own:
         print("Документов для людей нет: проверять нечего.")
         return 0
     trace = ""
@@ -159,7 +161,7 @@ def main():
             errors.append("%s: нет раздела «Что лежит в папке задачи» со списком файлов (scripts/handoff_index.py)" % HANDOFF)
         if not os.path.exists(os.path.join(task, "08-service.md")):
             errors.append("%s: нет файла 08-service.md — служебная часть сдачи (путь, чек-лист, расход, замечания)" % HANDOFF)
-    for f in present + ([POSITION] if has_position else []) + ([VALIDATION] if has_validation else []) + extra:
+    for f in present + ([POSITION] if has_position else []) + ([VALIDATION] if has_validation else []) + extra + own:
         # блок «СЧЁТ ОПОР» переносится из checks/trust.md дословно: его слов, id и имён файлов проверка не читает
         text = mask_trust_block(human_part(f, read(os.path.join(task, f))))
         for i, line in enumerate(text.splitlines(), 1):
@@ -168,14 +170,14 @@ def main():
                     continue
                 if rx.search(line):
                     errors.append("%s:%d — %s" % (f, i, label))
-            if f in (BACKLOG, HANDOFF) and INTERNAL.search(line):
+            if f in (BACKLOG, HANDOFF, *own) and INTERNAL.search(line):
                 errors.append("%s:%d — внутренний номер «%s»: назови словами" % (f, i, INTERNAL.search(line).group(0)))
             # слова внутри дословной цитаты «…» — слова источника, а не системы: цитату не обрезаем ради них
-            m = (JARGON_VALIDATION if f in LIGHT else JARGON).search(re.sub(r"«[^«»]*»", " ", line))
+            m = (JARGON_VALIDATION if f in LIGHT or f in own else JARGON).search(re.sub(r"«[^«»]*»", " ", line))
             if m:
                 errors.append("%s:%d — слово системы «%s»" % (f, i, m.group(0).lower()))
         words = len(re.findall(r"\w+", text))
-        limit_f = handoff_limit(task) if f == HANDOFF else LIMITS[f]
+        limit_f = handoff_limit(task) if f == HANDOFF else LIMITS.get(f, LIMITS[VALIDATION])
         if words > limit_f:
             errors.append("%s: %d слов при лимите %d — сократи не менее чем на %d" % (f, words, limit_f, words - limit_f))
         items = len(re.findall(r"^(?:##\s+\d+\.|\d+\.\s)", text, re.M))

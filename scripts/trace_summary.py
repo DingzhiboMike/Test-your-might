@@ -57,6 +57,10 @@ def table(task):
             tl.k(sum(tl.fresh(v) for v in main.values())), tl.k(mt),
             round(sum(v.get("sec", 0) for v in main.values()) / 60),
             ", ".join(sorted({v.get("model") for v in main.values() if v.get("model")}))))
+    if main:
+        print("Основная сессия: запросов к модели %d, самый большой контекст %s. Расход растёт как число запросов × "
+              "контекст." % (sum(v.get("responses", 0) for v in main.values()),
+                             tl.k(max(v.get("max_context", 0) for v in main.values()))))
     tot = sum(tl.total(r) for r in rows) + mt
     fresh_all = sum(tl.fresh(r) for r in rows) + sum(tl.fresh(v) for v in main.values())
     print("\nВсего: %s исполнителей, новых токенов %s (с учётом повторного чтения кэша — %s, основная сессия включена)." % (
@@ -72,27 +76,17 @@ def table(task):
     return 0
 
 
-def level_of(task):
-    """Уровень нагрузки задачи из профиля в state.json (для калибровки таблицы уровней); нет профиля — None."""
-    try:
-        with open(os.path.join(task, "state.json"), encoding="utf-8") as f:
-            prof = json.load(f).get("profile")
-        return (prof.get("level") or "custom") if prof else None
-    except (OSError, ValueError):
-        return None
-
-
 def save(task):
     rows = tl.load_trace(task)
     main = tl.load_main(task)
     e = ce.estimate(task)
     tz = ce.read(os.path.join(task, "00-tz.md"))
     line = ce.tz_field(tz, "ЦЕНА")
-    m = re.search(r"~(\d+)", line)
+    m = re.search(r"(?:~|потолок\s+)(\d+)", line)
     est_calls = int(m.group(1)) if m else e["calls"]
     out = {
-        "type": e["type"], "tier": e["tier"], "docs": e["docs"], "interviews": e["interviews"],
-        "estimate_calls": est_calls, "calls": len(rows), "level": level_of(task),
+        "type": e["type"], "docs": e["docs"], "interviews": e["interviews"],
+        "estimate_calls": est_calls, "calls": len(rows),
         "minutes": sum(float(r.get("minutes") or 0) for r in rows),
         "tokens": sum(tl.total(r) for r in rows), "fresh": sum(tl.fresh(r) for r in rows),
         "main_tokens": sum(tl.total(v) for v in main.values()),

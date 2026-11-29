@@ -11,7 +11,7 @@
 - check_numbers.py — по задаче, если есть numbers.csv;
 - check_concrete.py --step — если шаг пишет 02c-validation.md (в том числе одиночный проход light-run): у «сузить»,
   «нет данных», «не держится» есть версия и путь к ответу;
-- check_process.py — если шаг пишет 02-hypotheses.md или 02c-validation.md и в ТЗ «ПРЕДМЕТ: процесс»: слоты
+- check_process.py — если шаг пишет 02-hypotheses.md или 02c-validation.md и в ТЗ «О ПРОЦЕССЕ: да»: слоты
   процесса без клиентских рамок, разброс по узлам и осям, строка «Перенос:» и планка вердикта по ступени опоры;
 - check_refute.py — если шаг пишет 02c-validation.md или 02d-validation2.md: не меньше двух опровержений, засчитанное — из
   другого источника и сайта, без засчитанного уверенность только «низкая» (при validation=web|full);
@@ -32,8 +32,6 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import profile_lib  # noqa: E402
-SOFT = ("check_quotes", "check_fresh", "check_numbers")  # не блокируют при evidence: none|links
 
 
 def run(name, args):
@@ -50,10 +48,6 @@ def quote_counts(out):
     src = sum(int(x) for x in re.findall(r"- источников: (\d+)", out))
     roots = sum(int(x) for x in re.findall(r"независимых корней: (\d+)", out))
     return "цитат %d, без id %d, источников %d, корней %d" % (n, loose, src, roots)
-
-
-def soft_n(n, task):
-    return n.startswith(SOFT) and not profile_lib.strict_evidence(task)
 
 
 def main():
@@ -75,6 +69,9 @@ def main():
         checks.append(("check_process", run("check_process.py", [task])))
     if "02c-validation.md" in files or "02d-validation2.md" in files:
         checks.append(("check_refute", run("check_refute.py", [task])))
+    finals = [f for f in files if f.startswith("06-")]
+    if finals:  # документ для человека без id: его числа и цитаты сверяются по final-trace.md
+        checks.append(("check_trace", run("check_trace.py", [task] + finals)))
     if "src-field.md" in files:
         checks.append(("check_field", run("check_field.py", [task])))
     if "02c-validation.md" in files or "06-directions.md" in files or (os.path.exists(c02) and os.path.getmtime(c02) >= since_ > 0):
@@ -82,7 +79,7 @@ def main():
 
     parts = []
     for n, (code, last, out) in checks:
-        part = "%s — %s" % (n, "ок" if code == 0 else ("предупреждения (профиль: опоры не строгие)" if soft_n(n, task) else "ОШИБКИ"))
+        part = "%s — %s" % (n, "ок" if code == 0 else "ОШИБКИ")
         detail = [quote_counts(out)] if n.startswith("check_quotes") else []
         if code != 0:
             detail.append(last)
@@ -99,8 +96,7 @@ def main():
         print("Расход: трассы нет (артефакт %d КБ, файлы задачи %d КБ)" % (art_kb, task_kb))
         print("Подсказка (в лог не копировать): хук трассы не сработал — открой Claude Code в корне проекта "
               "(там .claude/settings.json), проверь `python3 scripts/check_env.py`")
-    soft = not profile_lib.strict_evidence(task)
-    failed = [(n, out) for n, (code, _, out) in checks if code != 0 and not (soft and n.startswith(SOFT))]
+    failed = [(n, out) for n, (code, _, out) in checks if code != 0]
     for n, out in failed:
         print("\n== %s\n%s" % (n, out))
     return 1 if failed else 0

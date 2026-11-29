@@ -74,16 +74,9 @@ def main():
         print("Модели предмета нет (карта документов не строилась): проверка цепочки гипотез пропущена.")
         return 0
     if model is None:
-        try:
-            import profile_lib
-            level = profile_lib.load(task)["level"] if profile_lib.has_profile(task) else "strict"
-        except Exception:
-            level = "strict"
-        if level != "strict":
-            # модель предмета строится по решению оркестратора (orchestrator/SKILL.md, вариант A): без неё клетку не назвать
-            print("Модели предмета нет: на уровне %s она не строится — проверка цепочки гипотез пропущена." % level)
-            return 0
-        errors.append("нет 00m-model.json: сначала собери модель (scripts/build_model.py)")
+        # модель предмета строится по решению оркестратора: без неё клетку не назвать
+        print("Модели предмета нет: проверка цепочки гипотез пропущена.")
+        return 0
     lim = limits(task, errors)
     hyps = re.split(r"(?m)^(?=###\s+Г-\d+)", text)
     n = 0

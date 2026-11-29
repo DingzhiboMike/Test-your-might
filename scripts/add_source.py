@@ -17,7 +17,7 @@
   python3 scripts/add_source.py --task tasks/<папка> --kind interview \
       --location context/interviews/interview-01.md --ctx-type voice --author "Интервью 1, <роль>" --pub-date 2026-08-01
 
-Файлы .docx (транскрипты, документы) скрипт читает сам: текст абзацев и таблиц. PDF — через pdftotext,
+Файлы .docx (транскрипты, документы) скрипт читает сам: текст абзацев и таблиц. PDF со страницами без текста записывается как прочитанный частично, с номерами страниц. PDF — через pdftotext,
 PyMuPDF или pypdf, что найдётся (скан или слайды без текстового слоя отклоняются с подсказкой, как выгрузить страницы
 в картинки). Таблицы .xlsx и презентации .pptx читаются сами. Другой бинарный формат отклоняется с подсказкой:
 сначала конвертируй в текст. Что установлено — python3 scripts/check_env.py.
@@ -53,7 +53,7 @@ FIELDS = [
 KINDS = {"web", "context", "interview", "from-tasks"}
 LEVELS = {"1", "2", "3", "4"}
 CTX_TYPES = {"claim", "voice", "data", "result", "system", "other"}
-READ = {"full", "partial", "snippet", "not-read"}
+READ = {"full", "partial", "snippet", "abstract", "not-read"}  # abstract — только аннотация: указатель, не опора
 METHODS = {"raw", "summary"}
 STATUSES = {"final", "draft", "outdated", "unknown"}
 DATE_RE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
@@ -93,9 +93,51 @@ def read_docx(path):
     return "\n".join(paras)
 
 
+# Отметка читалки о том, что отдана часть страницы («truncated: true»); переносы в переданном тексте бывают записаны буквами
+CUT_RE = re.compile(r'(?:^|\n|\\n)[ \t]*"?truncated"?[ \t]*:[ \t]*true\b', re.I)
+# Адреса, по которым обычно лежит карточка статьи с аннотацией, а не её текст
+ABSTRACT_URL = re.compile(r"//(?:dx\.)?doi\.org/|arxiv\.org/abs/|papers\.ssrn\.com/|pubmed\.ncbi\.nlm\.nih\.gov/", re.I)
+ABSTRACT_CHARS = 5000  # длиннее — по такому адресу уже сама статья
+
+
+def reading_limit(url, text):
+    """(отметка о чтении, почему) для веб-текста, который нельзя считать прочитанным целиком; («», «») — признаков нет."""
+    if ABSTRACT_URL.search(url) and len(text) < ABSTRACT_CHARS:
+        return "abstract", "похоже на страницу аннотации, а не на статью: опорой не служит"
+    if CUT_RE.search(text):
+        return "partial", "текст обрезан читалкой (truncated: true)"
+    return "", ""
+
+
 def has_text(text):
     """Есть ли в извлечённом тексте что-то кроме пробелов: у PDF из слайдов-картинок текстового слоя нет."""
     return len(re.sub(r"\s", "", text or "")) >= 40
+
+
+SEARCH_NOTE = "текст из поисковой выдачи"  # эту пометку читают gates.py и сдача
+MIN_PAGE_LETTERS = 100  # меньше букв на странице — это картинка, скан или подписи диаграммы, а не прочитанный текст
+PDF_GAPS = []           # (страницы без текста, всего страниц) последнего прочитанного PDF
+
+
+def page_ranges(pages):
+    out, i = [], 0
+    while i < len(pages):
+        j = i
+        while j + 1 < len(pages) and pages[j + 1] == pages[j] + 1:
+            j += 1
+        out.append(str(pages[i]) if i == j else "%d–%d" % (pages[i], pages[j]))
+        i = j + 1
+    return ", ".join(out)
+
+
+def note_gaps(text):
+    """Запоминает страницы, с которых текст не извлёкся: такой PDF прочитан не полностью."""
+    pages = text.split("\f")
+    if len(pages) > 1 and not pages[-1].strip():
+        pages = pages[:-1]
+    poor = [n for n, page in enumerate(pages, 1) if sum(c.isalpha() for c in page) < MIN_PAGE_LETTERS]
+    PDF_GAPS[:] = [(poor, len(pages))] if poor else []
+    return text
 
 
 def read_pdf(path):
@@ -104,7 +146,7 @@ def read_pdf(path):
     try:
         out = subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, check=True).stdout.decode("utf-8", "replace")
         if has_text(out):
-            return out
+            return note_gaps(out)
         tried.append("pdftotext: текста нет")
     except Exception:
         tried.append("pdftotext не установлен")
@@ -113,7 +155,7 @@ def read_pdf(path):
         with fitz.open(path) as doc:
             out = "\n\f".join(page.get_text() for page in doc)
         if has_text(out):
-            return out
+            return note_gaps(out)
         tried.append("pymupdf: текста нет")
     except ImportError:
         tried.append("pymupdf не установлен")
@@ -123,7 +165,7 @@ def read_pdf(path):
         from pypdf import PdfReader
         out = "\n\f".join((p.extract_text() or "") for p in PdfReader(path).pages)
         if has_text(out):
-            return out
+            return note_gaps(out)
         tried.append("pypdf: текста нет")
     except ImportError:
         tried.append("pypdf не установлен")
@@ -348,6 +390,9 @@ def main():
     p.add_argument("--status", default="unknown", choices=sorted(STATUSES), help="для документов: final, draft, outdated, unknown")
     p.add_argument("--note", default="", help="коротко: что не так с источником (заказчик, нет методологии, инструкция для ИИ…)")
     p.add_argument("--fetch", action="store_true", help="для веба: скачать страницу самим скриптом")
+    p.add_argument("--origin", default="", choices=("", "page", "search"),
+                   help="для веба без --fetch: откуда переданный текст — page (скачанная страница целиком) или search "
+                        "(из поисковой выдачи: такой источник всегда фрагмент)")
     p.add_argument("--file", default="", help="взять текст из файла; по умолчанию для веба — stdin, для контекста — сам --location")
     a = p.parse_args()
 
@@ -381,6 +426,13 @@ def main():
     else:
         text = sys.stdin.read()
 
+    if a.kind == "web" and not a.fetch and text.strip() and a.read != "not-read":
+        if not a.origin:
+            fail("текст веб-страницы передан не скриптом: назови, откуда он — --origin page или --origin search")
+        if a.origin == "search":
+            a.read = "snippet"
+            a.note = "%s; %s" % (SEARCH_NOTE, a.note) if a.note else SEARCH_NOTE
+
     if not text.strip():
         # пустой текст = не прочитано, а не «на странице ничего нет» (web-protocol.md, 2а)
         if a.read != "not-read":
@@ -395,6 +447,12 @@ def main():
         sys.stderr.write("add_source: внимание — текста меньше 1500 знаков. Проверь, что это не заглушка, "
                          "не аннотация вместо статьи и не «включите JavaScript» (web-protocol.md, 2а). "
                          "Если так — перерегистрируй с --read partial или not-read.\n")
+    mark, why = reading_limit(a.location, text) if a.kind == "web" and a.read != "not-read" else ("", "")
+    # аннотация остаётся аннотацией при любой заявленной полноте; обрезка понижает только «целиком»
+    if mark == "abstract" or (mark and a.read == "full"):
+        a.read = mark
+        a.note = "%s; %s" % (why, a.note) if a.note else why
+        sys.stderr.write("add_source: ВНИМАНИЕ — %s (в реестре: --read %s).\n" % (why, mark))
     if a.method == "summary" and a.read == "full":
         fail("пересказ инструмента чтения не бывает полным чтением: --read partial или snippet")
 
@@ -404,6 +462,16 @@ def main():
     raw_dir = os.path.join(a.task, "sources", "raw")
     os.makedirs(raw_dir, exist_ok=True)
     rows = read_rows(reg)
+
+    if PDF_GAPS:
+        poor, total = PDF_GAPS[0]
+        gap = "PDF: нет текста на стр. %s из %d" % (page_ranges(poor), total)
+        if a.read == "full":
+            a.read = "partial"
+        a.note = "%s; %s" % (gap, a.note) if a.note else gap
+        sys.stderr.write("add_source: ВНИМАНИЕ — %s (картинки, скан или диаграммы): источник записан как прочитанный "
+                         "частично. Прочитать их: python3 scripts/pdf_to_images.py <файл> --out tasks/<папка>/sources/images, "
+                         "расшифровку зарегистрируй отдельным источником с --read partial.\n" % gap)
 
     warn_secrets(text, a.location)
     sha = hashlib.sha256(text.encode("utf-8")).hexdigest()

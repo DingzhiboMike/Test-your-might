@@ -35,7 +35,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_path import decision_variants  # noqa: E402
-from check_effort import output_type  # noqa: E402
 
 # ход-запрет: подлежащее («Для …») и сразу «не <делать>» в первых 90 знаках — «Для автопарка не включать …»
 BAN = re.compile(r"\bне\s+(?:предлагать|включать|приписывать|подавать|обещать|считать|делать|использовать|выдавать|"
@@ -106,7 +105,7 @@ def main():
     if not 15 <= len(table) <= 25:
         errors.append("строк в списке %d, нужно 15–25" % len(table))
     passed, dropped, seen = [], [], set()
-    in_map = output_type(tz) == "карта направлений"
+    in_map = os.path.exists(os.path.join(task, "06-directions.md"))
     bans = [c[0] for c in table if in_map and is_ban(c[1])]
     if len(bans) > len(table) // 5:
         errors.append("ходов-запретов %d из %d (№ %s): запрет — не ход, он идёт в «Убьёт» и границы направления; "

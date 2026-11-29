@@ -57,6 +57,32 @@ def net_commands(root):
     return BASE_NET | set(_roles.web_commands(root) if _roles is not None else ())
 
 
+AGENT_TOOLS = {"Agent", "Task"}
+
+
+def squeeze(s):
+    return " ".join(str(s).split())
+
+
+def agent_reason(root, ti):
+    """Вызов роли с сетью в задачу: в задании памятка о поиске дословно и нет имён инструментов MCP, которых у
+    подагента не будет. Иначе вызов из потолка уходит впустую."""
+    role = str(ti.get("subagent_type") or "")
+    prompt = str(ti.get("prompt") or "")
+    if _roles is None or not known_role(role) or not web_allowed(role) or "tasks/" not in prompt:
+        return None
+    import search_note
+    note = search_note.note(root)
+    if squeeze(note) not in squeeze(prompt):
+        return ("в задании роли с сетью нет памятки о поиске дословно — возьми вывод scripts/search_note.py и вставь "
+                "без изменений")
+    rest = squeeze(prompt).replace(squeeze(note), " ")
+    named = [x for x in mcp_web_prefixes(root) if x in rest]
+    if named:
+        return "в задании названы инструменты %s…, у исполнителя их нет — убери: чем искать, сказано в памятке" % named[0]
+    return None
+
+
 def web_leak_reason(root, tool, ti):
     """Закрытое во внешнем запросе (scripts/check_private.py, web_leaks) или None. Действует для всех, включая
     основную сессию и режим правки системы: утечка одинакова, кто бы ни отправил."""
@@ -186,9 +212,18 @@ def main():
         sys.stderr.write("Хук записи: вход не читается как JSON ({}) — действие заблокировано.\n".format(e))
         return 2
     tool = data.get("tool_name")
-    if tool not in TOOLS and tool not in WEB_TOOLS and tool != "Bash" and not (tool or "").startswith("mcp__"):
+    if (tool not in TOOLS and tool not in WEB_TOOLS and tool != "Bash" and tool not in AGENT_TOOLS
+            and not (tool or "").startswith("mcp__")):
         return 0
     root = project_root(data)
+    if tool in AGENT_TOOLS:
+        if os.path.exists(os.path.join(root, ".polygon-dev")):
+            return 0
+        why = agent_reason(root, data.get("tool_input") or {})
+        if why:
+            sys.stderr.write("Вызов исполнителя заблокирован: {}.\n".format(why))
+            return 2
+        return 0
     mcp_web = any((tool or "").startswith(p) for p in mcp_web_prefixes(root))
     if (tool or "").startswith("mcp__") and not mcp_web:
         return 0

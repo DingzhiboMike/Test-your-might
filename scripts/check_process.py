@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Гипотезы о процессе (`ПРЕДМЕТ: процесс` в ТЗ): форма генератора и планка проверки по сути — без клиентских рамок.
+"""Гипотезы о процессе (`О ПРОЦЕССЕ: да` в ТЗ): форма генератора и планка проверки по сути — без клиентских рамок.
 
   python3 scripts/check_process.py tasks/<папка>
 
-Действует только при `ПРЕДМЕТ: процесс` в 00-tz.md; иначе ничего не проверяет.
+Действует только при `О ПРОЦЕССЕ: да` в 00-tz.md; иначе ничего не проверяет.
 
 `02-hypotheses.md` (блоки «### Г-N — …», формат — `.claude/skills/hypothesis-generator/SKILL.md`, `hypothesis-generator/process.md`):
 1. Заполнены слоты: Узел, Изменение, Эффект, Ось, Механизм, Цена внедрения, Риск регресса, Опровергнет, Опора.
@@ -144,7 +144,7 @@ def main():
         sys.stderr.write(__doc__)
         return 2
     task = sys.argv[1].rstrip("/")
-    subject = norm(tz_field(read(os.path.join(task, "00-tz.md")), "ПРЕДМЕТ"))
+    subject = "процесс" if tz_field(read(os.path.join(task, "00-tz.md")), "О ПРОЦЕССЕ").lower().startswith("да") else ""
     if not subject.startswith("процесс"):
         print("Предмет не «процесс»: проверять нечего.")
         return 0
