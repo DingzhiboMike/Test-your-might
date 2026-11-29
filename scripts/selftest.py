@@ -1032,7 +1032,8 @@ def publish_tests(root):
     g("init", "-q")
     g("config", "user.email", "t@example.com")
     g("config", "user.name", "t")
-    open(os.path.join(repo, ".gitignore"), "w", encoding="utf-8").write("tasks/*\n")
+    open(os.path.join(repo, ".gitignore"), "w", encoding="utf-8").write("tasks/*\n.publish-*\n")
+    open(os.path.join(repo, ".publish-allow-files"), "w", encoding="utf-8").write("a.md\n")  # пробный файл в корне
     open(os.path.join(repo, "tasks", "t1", "private.txt"), "w", encoding="utf-8").write("# имена\nТестина\n")
     open(os.path.join(repo, "tasks", "t1", "closed-web.txt"), "w", encoding="utf-8").write("ПартнёрКо\n")
     open(os.path.join(repo, "a.md"), "w", encoding="utf-8").write("Собрать максимум источников. Пример: Пробна.\n")
@@ -1066,6 +1067,85 @@ def publish_tests(root):
     subprocess.run(["git", "-C", side, "commit", "-q", "-am", "пример"], capture_output=True)
     r = subprocess.run([PY, cp, "--all"], capture_output=True, text=True, cwd=side)
     expect("публикация: из папки эксперимента читаются и списки корня", r.returncode == 1 and "Тестин" in r.stdout, r.stdout)
+
+
+def publish_guard_tests(root):
+    """Служебные ссылки, посторонние файлы и чтение добавленного перед отправкой."""
+    cp = os.path.join(HERE, "check_publish.py")
+    repo = os.path.join(root, "pubguard")
+    os.makedirs(os.path.join(repo, "scripts"))
+    os.makedirs(os.path.join(repo, "methodology"))
+    g = lambda *a: subprocess.run(["git", "-C", repo] + list(a), capture_output=True, text=True)
+
+    def put(name, text):
+        open(os.path.join(repo, name), "w", encoding="utf-8").write(text)
+
+    def commit(message):
+        g("add", "-A", "-f")
+        g("commit", "-q", "-m", message)
+        return g("rev-parse", "HEAD").stdout.strip()
+
+    def push(local_ref, sha, remote_ref, old):
+        return subprocess.run([PY, cp, "--pre-push"], input="%s %s %s %s\n" % (local_ref, sha, remote_ref, old),
+                              capture_output=True, text=True, cwd=repo)
+
+    g("init", "-q")
+    g("config", "user.email", "t@example.com")
+    g("config", "user.name", "t")
+    put("scripts/a.py", "x = 1\n")
+    put("methodology/rules.csv", "id\n")
+    put("README.md", "Система.\n")
+    base = commit("основа")
+    zero = "0" * 40
+    r = push("refs/heads/main", base, "refs/heads/main", zero)
+    expect("отправка: ветка с файлами системы проходит и без списков слов", r.returncode == 0, r.stdout + r.stderr)
+    for ref in ("refs/backup/old", "refs/original/refs/heads/main", "refs/remotes/origin/main", "refs/stash"):
+        r = push(ref, base, ref, zero)
+        expect("отправка: служебная ссылка %s остановлена" % ref, r.returncode == 1 and "служебные" in r.stdout, r.stdout)
+    r = push("refs/backup/old", base, "refs/heads/rescued", zero)
+    expect("отправка: резервную историю не отправить и под именем ветки", r.returncode == 1, r.stdout)
+    r = push("(delete)", zero, "refs/backup/old", base)
+    expect("отправка: удалить служебную ссылку на сервере можно", r.returncode == 0, r.stdout)
+    r = push("refs/tags/v1", base, "refs/tags/v1", zero)
+    expect("отправка: тег проходит", r.returncode == 0, r.stdout)
+
+    put("export.csv", "a,b\n")
+    put("scripts/dump.xlsx", "x\n")
+    put("methodology/note.png", "x\n")
+    bad = commit("лишние файлы")
+    os.remove(os.path.join(repo, "export.csv"))
+    gone = commit("убрал выгрузку")
+    r = push("refs/heads/main", gone, "refs/heads/main", base)
+    expect("отправка: посторонние файлы пойманы, и удалённый позже — тоже: он остаётся в истории",
+           r.returncode == 1 and all(x in r.stdout for x in ("export.csv", "dump.xlsx", "note.png"))
+           and "rules.csv" not in r.stdout, r.stdout)
+    put(".publish-allow-files", "export.csv\nscripts/dump.xlsx\nmethodology/note.png\n")
+    r = push("refs/heads/main", bad, "refs/heads/main", base)
+    expect("отправка: прочитанный и разрешённый человеком путь проходит", r.returncode == 0, r.stdout)
+    os.remove(os.path.join(repo, ".publish-allow-files"))
+
+    put("scripts/selftest.py", "sample = 'выдуманный пример 4817'\n")
+    commit("пример в тесте")
+    put("scripts/selftest.py", "sample = 'другой пример'\n")
+    commit("поправил пример")
+    r = subprocess.run([PY, cp, "--added", base], capture_output=True, text=True, cwd=repo)
+    expect("чтение: показаны и убранные позже строки, и сообщения коммитов",
+           r.returncode == 0 and "пример 4817" in r.stdout and "поправил пример" in r.stdout
+           and "ничего здесь не проверяет" in r.stdout, r.stdout + r.stderr)
+    tracked = subprocess.run(["git", "-C", os.path.dirname(HERE), "-c", "core.quotepath=false", "ls-files"],
+                             capture_output=True, text=True).stdout.splitlines()
+    sys.path.insert(0, HERE)
+    import check_publish
+    odd = [p for p in tracked if check_publish.unusual_path(p)]
+    expect("отправка: все файлы самой системы правило пропускает", not odd, str(odd))
+    probe = [".env", "sub/.env.local", "export.csv", "отчёт.xlsx", "notes.pdf", "x.local.md", "Claude outputs/a.md"]
+    kept = ["methodology/rules.csv", "requirements.txt", "docs/architecture.png"]
+    ignored = lambda p: subprocess.run(["git", "-C", os.path.dirname(HERE), "check-ignore", "-q", "--no-index", p]).returncode
+    if tracked:
+        expect("игнорирование: секреты и выгрузки в корне закрыты", all(ignored(p) == 0 for p in probe),
+               str([p for p in probe if ignored(p)]))
+        expect("игнорирование: нужные системе файлы не закрыты", all(ignored(p) == 1 for p in kept),
+               str([p for p in kept if ignored(p) != 1]))
 
 
 def path_tests(root):
@@ -3418,6 +3498,7 @@ def main():
         long_list_tests(root)
         backlog_tests(root)
         publish_tests(root)
+        publish_guard_tests(root)
         readers_tests(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)
