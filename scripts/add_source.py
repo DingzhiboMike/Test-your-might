@@ -22,6 +22,10 @@ PyMuPDF или pypdf, что найдётся (скан или слайды бе
 в картинки). Таблицы .xlsx и презентации .pptx читаются сами. Другой бинарный формат отклоняется с подсказкой:
 сначала конвертируй в текст. Что установлено — python3 scripts/check_env.py.
 
+--fetch открывает только внешние адреса http и https (scripts/netguard.py), включая переадресации. Локальный файл берётся
+только из проекта и не из скрытых папок; другой — по прямому указанию человека, ключом --outside с причиной.
+Исполнителям хук разрешает файлы лишь из context/ и папки своей задачи, а --fetch — только ролям с сетью.
+
 Это единственный вход источника в задачу, и порядок в нём фиксирован: адрес сверяется с закрытым (check_private.web_leaks:
 при --fetch запрос не уходит), текст скачивается и чистится, строки, похожие на инструкцию для ИИ, уходят в
 sources/quarantine/<id>.txt, а в сыром тексте заменяются заглушкой (scripts/injection.py), потом запись в реестр.
@@ -42,6 +46,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import netguard  # noqa: E402
 import check_private  # noqa: E402
 import injection  # noqa: E402
 
@@ -332,10 +337,34 @@ def read_local(path):
         return f.read()
 
 
+class GuardedRedirect(urllib.request.HTTPRedirectHandler):
+    """Переадресация проверяется так же, как исходный адрес: иначе внешняя страница уведёт внутрь."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        why = netguard.check_url(newurl)
+        if why:
+            fail("переадресация не открыта: " + why)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def local_path_reason(path, task):
+    """Почему этот локальный файл нельзя взять без --outside, или None. Ссылки разворачиваются до проверки."""
+    root = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(task))))
+    real = os.path.realpath(path)
+    if real != root and not real.startswith(root + os.sep):
+        return "файл вне проекта"
+    if any(part.startswith(".") for part in os.path.relpath(real, root).split(os.sep)):
+        return "скрытый файл или папка"
+    return None
+
+
 def fetch(url):
+    why = netguard.check_url(url)
+    if why:
+        fail("не скачиваю: {} (локальный файл добавляется без --fetch)".format(why))
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (polygon add_source)"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.build_opener(GuardedRedirect).open(req, timeout=30) as r:
             data, ctype = r.read(), r.headers.get("Content-Type", "")
     except Exception as e:
         fail("не скачалось ({}): регистрируй с --read not-read или дай текст через stdin".format(e))
@@ -374,7 +403,8 @@ def next_id(rows):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                allow_abbrev=False)  # хук узнаёт ключи по полному имени
     p.add_argument("--task", required=True, help="папка задачи, например tasks/2026-10-06-smb")
     p.add_argument("--kind", required=True, choices=sorted(KINDS))
     p.add_argument("--location", required=True, help="адрес страницы или путь к файлу контекста")
@@ -394,6 +424,8 @@ def main():
                    help="для веба без --fetch: откуда переданный текст — page (скачанная страница целиком) или search "
                         "(из поисковой выдачи: такой источник всегда фрагмент)")
     p.add_argument("--file", default="", help="взять текст из файла; по умолчанию для веба — stdin, для контекста — сам --location")
+    p.add_argument("--outside", default="", help="причина, по которой человек велел взять файл вне проекта или "
+                   "скрытый файл; исполнителям этот ключ запрещён")
     a = p.parse_args()
 
     if a.kind == "web":
@@ -422,6 +454,12 @@ def main():
     elif src_file:
         if not os.path.exists(src_file):
             fail("файл не найден: " + src_file)
+        why = local_path_reason(src_file, a.task)
+        if why and len(a.outside.strip()) < 10:
+            fail("{}: положи его в context/. Взять с места можно только по прямому указанию человека — "
+                 "--outside \"причина\" (не короче 10 знаков)".format(why))
+        if why:
+            a.note = "взят по указанию человека ({}): {}{}".format(why, a.outside.strip(), "; " + a.note if a.note else "")
         text = read_local(src_file)
     else:
         text = sys.stdin.read()
