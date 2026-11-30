@@ -2866,6 +2866,28 @@ def number_fragment_tests():
         expect("число-факт принят: {} {} из «{}»".format(value, unit, fragment), problem is None, str(problem))
 
 
+def depth_tests(root):
+    import check_depth
+    d = os.path.join(root, "tasks", "depth")
+    os.makedirs(os.path.join(d, "sources", "raw"))
+    filler = "Служебный абзац выдуманного отчёта без выводов. " * 500
+    long_text = "Аннотация: приём помогает новым участникам.\n" + filler + "\nОграничения: у давних участников эффект исчез."
+    for sid, text in (("F-001", long_text), ("F-002", "Короткая заметка: приём помогает новым участникам.")):
+        open(os.path.join(d, "sources", "raw", sid + ".txt"), "w", encoding="utf-8").write(text)
+    open(os.path.join(d, "sources.csv"), "w", encoding="utf-8").write("id,kind,location,read\nF-001,web,https://a.ru,full\nF-002,web,https://b.ru,full\n")
+    head = "Вывод: «приём помогает новым участникам» [F-001]. Заметка: «приём помогает новым участникам» [F-002].\n"
+    art = os.path.join(d, "src-a.md")
+    open(art, "w", encoding="utf-8").write(head)
+    names = lambda *n: [s for s, _, _ in check_depth.shallow(d, list(n))]
+    expect("дочитывание: длинный источник с цитатой только из начала назван, короткий — нет", names("src-a.md") == ["F-001"], str(names("src-a.md")))
+    r = run([os.path.join(HERE, "check_depth.py"), d])
+    expect("дочитывание: предупреждение не даёт кода ошибки", r.returncode == 0 and "ДОЧИТАТЬ [F-001]" in r.stdout, r.stdout + r.stderr)
+    st = run([os.path.join(HERE, "check_step.py"), d, "src-a.md"])
+    expect("дочитывание: id попадает в строку проверок шага", "check_depth — дочитать: F-001" in st.stdout, st.stdout + st.stderr)
+    open(art, "w", encoding="utf-8").write(head + "Оговорка: «у давних участников эффект исчез» [F-001].\n")
+    expect("дочитывание: цитата из дальней части снимает предупреждение", names("src-a.md") == [])
+
+
 def readers_tests(root):
     import zipfile
     add = os.path.join(HERE, "add_source.py")
@@ -3554,6 +3576,7 @@ def main():
         polygon_tests(root)
         sensitivity_tests(root)
         number_fragment_tests()
+        depth_tests(root)
         path_tests(root)
         trace_tests()
         roles_tests()
