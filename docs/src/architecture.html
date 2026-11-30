@@ -50,7 +50,7 @@ svg{position:absolute;left:0;top:0}
 <div class="lab" style="left:555px;top:224px">пишет</div>
 <div class="b r" style="left:592px;top:204px;width:340px;height:100px"><div class="h">tasks/‹задача›/</div><div class="s">00-tz · log · state.json · trace · map/ · 00d-map · 00m-model<br>00k · 00a-audit · 01-review · src-* · 02-hypotheses · 02c<br>02f-forecast · 02g-ideas · 02e-position · 02e-trace<br>03-backlog / 03-plan · 03b · 03c · 06-* · 07a–07d<br>audit · 08-handoff · 08-sources · 08-service · checks/</div></div>
 
-<div class="b r" style="left:592px;top:314px;width:340px;height:180px"><div class="h">scripts/ и хуки</div><div class="s">route.py и gates — шаг, проверки, периметр, готовность<br>хуки: права ролей, проверка шага до сдачи, трасса расхода<br>реестры источников и чисел · сверка цитат — скрипт<br>cost_estimate — ЦЕНА · check_effort — «мало данных»<br>check_forecast · check_ideas · check_rehearsal · check_carry<br>audit_sample — три места на итоговый документ<br>roles → .claude/agents/ · rules · check_size<br>check_publish — локально, перед отправкой<br>map_docs · map_summary · check_map · build_model<br>injection — карантин · handoff_service · eval_score</div></div>
+<div class="b r" style="left:592px;top:314px;width:340px;height:180px"><div class="h">scripts/ и хуки</div><div class="s">route.py и gates — шаг, проверки, периметр, готовность<br>хуки: права ролей, проверка шага до сдачи, трасса расхода<br>реестры источников и чисел · сверка цитат — скрипт<br>cost_estimate — ЦЕНА · check_effort — «мало данных»<br>check_forecast · check_ideas · check_rehearsal · check_carry<br>feasibility — расчёт до теста · audit_sample<br>roles → .claude/agents/ · rules · check_size<br>check_publish — локально, перед отправкой<br>map_docs · map_summary · check_map · build_model<br>injection — карантин · handoff_service · eval_score</div></div>
 <div class="b r" style="left:592px;top:504px;width:340px;height:86px"><div class="h">Полигон и evals</div><div class="s">polygon.py: отчёты, транскрипты, строки документов —<br>с ключом ответов, без нейросети<br>evals/: кейсы с известным выводом, счёт eval_score</div></div>
 <div class="b r" style="left:592px;top:600px;width:340px;height:60px"><div class="h">system-notes</div><div class="s">.md — журнал правок системы, в git, без данных задач<br>.local.md — замечания из сдач, только у тебя</div></div>
 <div class="b r" style="left:592px;top:670px;width:340px;height:62px"><div class="h">Веб</div><div class="s">за и против, запрос на опровержение, метки уверенности<br>закрытые слова — стоп до запроса · инъекции — в карантин</div></div>
@@ -65,10 +65,11 @@ svg{position:absolute;left:0;top:0}
 
 <!-- group 2 -->
 <div class="g" style="left:20px;top:380px;width:552px;height:128px"><div class="gt">2. Источники данных — ход вбок, когда без ответа место на доске не закрыть</div></div>
-<div class="b plain" style="left:30px;top:402px;width:124px;height:46px"><div class="h">Интервью</div><div class="m">src-interview</div></div>
-<div class="b n plain" style="left:162px;top:402px;width:124px;height:46px"><div class="h">Боли рынка</div><div class="tag">линза «что болит»</div></div>
-<div class="b n plain" style="left:294px;top:402px;width:124px;height:46px"><div class="h">Портрет ЦА</div><div class="tag">линза «кто»</div></div>
-<div class="b n plain" style="left:426px;top:402px;width:136px;height:46px"><div class="h">Альтернативы</div><div class="tag">линза «вместо нас»</div></div>
+<div class="b plain" style="left:30px;top:402px;width:100px;height:46px"><div class="h">Интервью</div><div class="m">src-interview</div></div>
+<div class="b n plain" style="left:138px;top:402px;width:100px;height:46px"><div class="h">Боли рынка</div><div class="tag">линза «что болит»</div></div>
+<div class="b n plain" style="left:246px;top:402px;width:100px;height:46px"><div class="h">Портрет ЦА</div><div class="tag">линза «кто»</div></div>
+<div class="b n plain" style="left:354px;top:402px;width:100px;height:46px"><div class="h">Альтернативы</div><div class="tag">линза «вместо нас»</div></div>
+<div class="b plain" style="left:462px;top:402px;width:100px;height:46px"><div class="h" style="font-size:11px;white-space:nowrap">Разведка поля</div><div class="m">src-field</div></div>
 <div class="b plain" style="left:30px;top:454px;width:124px;height:46px"><div class="h">Оценка рынка</div><div class="m">src-market-size</div></div>
 <div class="b n plain" style="left:162px;top:454px;width:124px;height:46px"><div class="h">Путь клиента</div><div class="tag">линза «когда»</div></div>
 <div class="b plain" style="left:294px;top:454px;width:124px;height:46px"><div class="h" style="font-size:11.5px">Разбор экспериментов</div><div class="m">src-experiments</div></div>
@@ -77,7 +78,7 @@ svg{position:absolute;left:0;top:0}
 <!-- group 3 -->
 <div class="g" style="left:20px;top:518px;width:552px;height:184px"><div class="gt">3. Решить и проверить</div><div class="gf">план тестов и пробный прогон — только если человек их выбрал</div></div>
 <div class="b plain" style="left:30px;top:540px;width:112px;height:44px"><div class="h">Генератор</div><div class="m">02-hyp · клетка</div></div>
-<div class="b plain" style="left:164px;top:540px;width:112px;height:44px"><div class="h" style="font-size:11px">Проверка по сути</div><div class="m">02c · цепочка</div></div>
+<div class="b plain" style="left:164px;top:540px;width:112px;height:44px"><div class="h" style="font-size:11px">Проверка по сути</div><div class="s" style="margin-top:0;font-size:8.8px;line-height:1.2;white-space:nowrap">02c · против данных<br>расчёт до теста</div></div>
 <div class="b n plain" style="left:298px;top:540px;width:126px;height:44px"><div class="h">Нострадамус</div><div class="tag">02f · идеи по условию</div></div>
 <div class="b n d plain" style="left:446px;top:540px;width:116px;height:44px"><div class="h">Отсев идей</div><div class="tag">02g · если были идеи</div></div>
 <div class="b plain" style="left:30px;top:608px;width:150px;height:44px"><div class="h">Планировщик</div><div class="m">03-plan · 03-backlog</div></div>
