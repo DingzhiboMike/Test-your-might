@@ -102,6 +102,113 @@ def close(a, b):
     return abs(a - b) <= TOLERANCE * max(abs(a), abs(b), 1e-9)
 
 
+# Число целиком: разряды через пробел, запятую или точку, дробная часть, знак. «-» — знак, только если стоит
+# вплотную к цифре и не соединяет её с предыдущим словом или числом («2-3» — диапазон). Цифра после буквы — не число (B2B).
+NUMBER_RE = re.compile(
+    r"(?:(?<![\w%.,)\-])-(?=\d))?(?<![^\W_])(?<!\d[.,])"
+    r"(?:\d{1,3}(?: \d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*)")
+SCALES = ((1e3, r"тыс(?:яч\w*)?(?!\w)|thousand"), (1e6, r"млн|миллион\w*|million|mln"),
+          (1e9, r"млрд|миллиард\w*|billion|bn(?!\w)"), (1e12, r"трлн|триллион\w*|trillion"))
+# однобуквенный суффикс принимается только вплотную и неоднозначен («100m» — и метры), поэтому годятся оба прочтения
+LETTERS = {"k": 1e3, "к": 1e3, "m": 1e6, "b": 1e9}
+WORDS = {"половина": 0.5, "треть": 1 / 3, "четверть": 0.25, "half": 0.5, "third": 1 / 3, "quarter": 0.25}
+for _i, _pair in enumerate(("один one", "два two", "три three", "четыре four", "пять five", "шесть six",
+                            "семь seven", "восемь eight", "девять nine", "десять ten"), 1):
+    WORDS.update({w: _i for w in _pair.split()})
+DOWN_RE = re.compile(r"ниже|меньше|снижени|снизи|сниже|паден|упал|сократи|сокращ|убыл|lower|less|down|decreas|declin|fell|drop")
+
+
+def numtext(s):
+    """Как norm, но длинное тире не превращается в минус."""
+    return norm(s.replace("—", " ¦ ").replace("―", " ¦ "))
+
+
+def uncut(needle, hay):
+    """Вхождения needle в hay (пробелы необязательны), которые не режут ни одно число на части."""
+    chars = [c for c in needle if not c.isspace()]
+    if not chars:
+        return
+    pattern = re.compile("(?=(" + r"\s*".join(map(re.escape, chars)) + "))")
+    spans = [m.span() for m in NUMBER_RE.finditer(hay)]
+    for m in pattern.finditer(hay):
+        start, end = m.span(1)
+        if all(b <= start or a >= end or (start <= a and b <= end) for a, b in spans):
+            yield start, end
+
+
+def scale_of(tail):
+    for mult, pattern in SCALES:
+        if re.match(r"\s*(?:" + pattern + ")", tail):
+            return mult
+    return None
+
+
+def readings(token):
+    """«43,100» читается и как 43100, и как 43.1; «318,4» — только как дробь."""
+    t = token.replace(" ", "")
+    out = set()
+    if re.match(r"^-?\d+(?:[.,]\d+)?$", t):
+        out.add(float(t.replace(",", ".")))
+    for sep, dec in ((",", "."), (".", ",")):
+        if re.match(r"^-?\d{1,3}(?:%s\d{3})+(?:%s\d+)?$" % (re.escape(sep), re.escape(dec)), t):
+            out.add(float(t.replace(sep, "").replace(dec, ".")))
+    return out
+
+
+def number_matches(value, unit, hay, start, end):
+    """Даёт ли запись hay[start:end] значение value. Множитель и знак % берутся из фрагмента, даже если они за записью."""
+    written = hay[start:end]
+    unit = unit.strip().lower()
+    unit_scale = scale_of(unit)
+    down = value < 0 and DOWN_RE.search(written)
+    target = -value if down else value
+    for m in NUMBER_RE.finditer(hay):
+        if m.start() < start or m.end() > end:
+            continue
+        tail = hay[m.end():]
+        span = re.match(r"\s*-\s*" + NUMBER_RE.pattern, tail)  # «2-3 млн»: множитель общий для обоих концов
+        if span:
+            tail = tail[span.end():]
+        mult = scale_of(tail)
+        percent = re.match(r"\s*(?:%|п\. ?п|процент|percent)", tail)
+        for x in readings(m.group()):
+            options = []
+            if mult:
+                options.append(x * mult / (unit_scale or 1))
+            else:
+                letter = re.match(r"([kкmb])(?!\w)", tail)
+                if letter:
+                    options.append(x * LETTERS[letter.group(1)] / (unit_scale or 1))
+                options.append(x)
+            if unit == "доля":
+                scaled = [o / 100 for o in options]
+                options = scaled if percent else options + scaled
+            if any(close(o, target) for o in options):
+                return True
+    for word, x in WORDS.items():
+        m = re.search(r"(?<!\w)" + word + r"(?!\w)", written)
+        if m:
+            mult = scale_of(hay[start + m.end():])
+            if abs((x * mult / (unit_scale or 1) if mult else x) - target) <= 0.015 * abs(x * (mult or 1) / (unit_scale or 1)):
+                return True
+    return False
+
+
+def fact_problem(value, unit, as_written, fragment, raw):
+    """Почему число не держится фрагментом источника; None — держится. Общее для записи и check_numbers.py."""
+    frag = numtext(fragment)
+    if not next(uncut(frag, numtext(raw)), None):
+        return "фрагмент обрезает число или тире в нём не как в источнике: «{}»".format(fragment[:80])
+    written = as_written or "{:.15g}".format(value)
+    found = list(uncut(numtext(written), frag))
+    if not found:
+        return ("во фрагменте нет числа «{}» целиком (часть другого числа или потерянный знак не считаются) — "
+                "укажи --as-written так, как оно записано".format(written))
+    if not any(number_matches(value, unit, frag, s, e) for s, e in found):
+        return "значение {:.15g} {} не следует из записи «{}» во фрагменте".format(value, unit, written)
+    return None
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--task", required=True)
@@ -142,13 +249,12 @@ def main():
         if src.get("read") == "not-read" or src.get("method") == "summary":
             fail("источник {} не прочитан или есть только пересказ — число из него опорой не будет".format(a.source))
         raw_path = os.path.join(a.task, "sources", "raw", a.source + ".txt")
-        raw = norm(open(raw_path, encoding="utf-8").read()) if os.path.exists(raw_path) else ""
-        if norm(a.fragment) not in raw:
+        raw = open(raw_path, encoding="utf-8").read() if os.path.exists(raw_path) else ""
+        if norm(a.fragment) not in norm(raw):
             fail("фрагмента нет в сыром тексте {}: «{}»".format(a.source, a.fragment[:80]))
-        written = a.as_written or ("%g" % a.value)
-        squash = lambda s: re.sub(r"[\s  ]", "", norm(s))
-        if squash(written) not in squash(a.fragment):
-            fail("во фрагменте нет числа «{}» — укажи --as-written так, как оно записано".format(written))
+        problem = fact_problem(a.value, a.unit, a.as_written, a.fragment, raw)
+        if problem:
+            fail(problem)
         if not a.period:
             sys.stderr.write("add_number: внимание — нет --period: к какой дате относятся данные? (D3)\n")
     elif a.kind == "derived":

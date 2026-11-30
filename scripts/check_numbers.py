@@ -21,7 +21,7 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_quotes import norm  # noqa: E402
-from add_number import evaluate, close  # noqa: E402
+from add_number import evaluate, close, fact_problem  # noqa: E402
 from trust_block import mask_trust_block  # noqa: E402
 
 SKIP = {"log.md", "00-tz.md"}
@@ -61,6 +61,11 @@ def main():
             raw = os.path.join(task, "sources", "raw", r["source"] + ".txt")
             if not os.path.exists(raw) or norm(r["fragment"]) not in norm(open(raw, encoding="utf-8").read()):
                 errors.append("[{}] фрагмента больше нет в источнике {}".format(r["id"], r["source"]))
+            else:
+                problem = fact_problem(values[r["id"]], r["unit"], r.get("as_written", ""), r["fragment"],
+                                       open(raw, encoding="utf-8").read())
+                if problem:
+                    errors.append("[{}] {}".format(r["id"], problem))
             if not r.get("period"):
                 warns.append("[{}] {} — нет периода данных (D3)".format(r["id"], r["what"]))
         elif r["kind"] == "derived":
