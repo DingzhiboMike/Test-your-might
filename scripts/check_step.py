@@ -7,6 +7,7 @@
 - check_artifact.py — с теми же аргументами (--since, --allow, --review, --contains; маска для пачки);
 - check_quotes.py — по каждому файлу артефакта (маска раскрывается);
 - check_fresh.py — старые веб-источники в артефакте стоят с годом в тексте;
+- check_depth.py — длинные источники, процитированные только из начала (предупреждение, не ошибка);
 - check_private.py — по задаче;
 - check_numbers.py — по задаче, если есть numbers.csv;
 - check_concrete.py --step — если шаг пишет 02c-validation.md (в том числе одиночный проход light-run): у «сузить»,
@@ -60,6 +61,7 @@ def main():
     for f in files:
         checks.append(("check_quotes " + f if len(files) > 1 else "check_quotes", run("check_quotes.py", [task, f])))
     checks.append(("check_fresh", run("check_fresh.py", [task, artifact])))
+    depth = run("check_depth.py", [task] + files)
     checks.append(("check_private", run("check_private.py", [task])))
     if os.path.exists(os.path.join(task, "numbers.csv")):
         checks.append(("check_numbers", run("check_numbers.py", [task])))
@@ -84,6 +86,12 @@ def main():
         if code != 0:
             detail.append(last)
         parts.append(part + (" (%s)" % "; ".join(detail) if detail else ""))
+    # дочитывание — предупреждение: в строку лога идут id, на код возврата не влияет
+    unread = re.findall(r"^ДОЧИТАТЬ \[(F-\d+)\]", depth[2], re.M)
+    if depth[0] != 0:
+        parts.append("check_depth — не отработал")
+    elif unread:
+        parts.append("check_depth — дочитать: " + ", ".join(unread))
     print("Проверки: " + "; ".join(parts))
     if os.path.exists(os.path.join(task, "trace.jsonl")) and "--since" in rest:
         since = rest[rest.index("--since") + 1]
