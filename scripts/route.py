@@ -64,6 +64,7 @@ READY_BY_ARTIFACT = [
     ("check_readable.py", [], ("02e-position.md", "03-backlog.md", "06-validation.md", "06-research.md",
                                "06-directions.md", "07a-analyst.md", "08-handoff.md", "review-final.md")),
     ("check_rehearsal.py", [], ("03c-rehearsal.md",)),
+    ("feasibility.py", ["--check"], ("02c-validation.md",)),
     ("audit_sample.py", ["--check"], ("audit-plan.md",)),
 ]
 
