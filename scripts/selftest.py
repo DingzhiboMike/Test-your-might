@@ -2837,6 +2837,35 @@ def sensitivity_tests(root):
            "формула не считается" in run([sv, "--task", d, "--formula", "N-001 / 0", "--range", "N-002=1..2"]).stderr)
 
 
+def number_fragment_tests():
+    from add_number import fact_problem
+    raw = ("Выручка выросла на 12,4% в 2012 году. Опрошено 1 200 фирм, это -5 к плану. Диапазон 2-3 млн руб. "
+           "Насчитывалось 12,4 тыс. организаций. Выручка $8 million, база 43,100 клиентов. Треть заказов — 7 штук. "
+           "Архив 640 тыс. строк. Доходность на 6% lower. Модель B2B.")
+    bad = (("значение не из записи", 20, "шт", "12,4", "на 12,4%"),
+           ("в записи нет цифр", 99, "шт", "фирм", "Опрошено 1 200 фирм"),
+           ("кусок года", 12, "шт", "", "в 2012 году"),
+           ("целая часть дроби", 12, "шт", "", "на 12,4%"),
+           ("кусок числа с разрядами", 200, "шт", "", "Опрошено 1 200 фирм"),
+           ("потерян знак", 5, "шт", "", "это -5 к плану"),
+           ("фрагмент режет число источника", 12, "шт", "", "012 году"),
+           ("потерян множитель", 12.4, "организаций", "12,4", "Насчитывалось 12,4 тыс. организаций"),
+           ("процент без деления на 100", 12.4, "доля", "12,4%", "на 12,4%"),
+           ("знак изменён без слова о снижении", -12.4, "%", "12,4%", "на 12,4%"),
+           ("цифра внутри слова", 2, "шт", "", "Модель B2B"))
+    good = ((12.4, "%", "12,4", "на 12,4%"), (0.124, "доля", "12,4%", "на 12,4%"), (1200, "фирм", "1 200", "Опрошено 1 200 фирм"),
+            (-5, "шт", "-5", "это -5 к плану"), (2e6, "руб", "2", "Диапазон 2-3 млн руб"), (3e6, "руб", "3 млн", "2-3 млн руб"),
+            (12400, "организаций", "12,4 тыс.", "Насчитывалось 12,4 тыс. организаций"),
+            (8e6, "долл.", "$8 million", "Выручка $8 million"), (43100, "клиентов", "43,100", "база 43,100 клиентов"),
+            (0.33, "доля", "треть", "Треть заказов"), (640, "тыс. строк", "640 тыс.", "Архив 640 тыс. строк"),
+            (-0.06, "доля", "6% lower", "на 6% lower"), (7, "штук", "", "Треть заказов — 7 штук"))
+    for name, value, unit, written, fragment in bad:
+        expect("число-факт отклонён: " + name, fact_problem(value, unit, written, fragment, raw) is not None)
+    for value, unit, written, fragment in good:
+        problem = fact_problem(value, unit, written, fragment, raw)
+        expect("число-факт принят: {} {} из «{}»".format(value, unit, fragment), problem is None, str(problem))
+
+
 def readers_tests(root):
     import zipfile
     add = os.path.join(HERE, "add_source.py")
@@ -3110,7 +3139,7 @@ def main():
                  "Рынок вырос на 12% за 2025 год.\nВладельцы: «Прибыль по бумагам есть, а денег на счетах — нет».\n")
         expect("регистрация веба", r1.stdout.strip() == "F-001", r1.stderr)
         r2 = run([add, "--task", task, "--kind", "web", "--location", "https://b.ru/y", "--level", "3", "--root", "F-001"],
-                 "Перепечатка: рынок вырос на 12% за 2025 год.\n")
+                 "Перепечатка: рынок вырос на 12% за 2025 год.\nГодом раньше рост был 15%, по другой оценке за 2025 год — 9%.\n")
         expect("перепечатка с корнем", r2.stdout.strip() == "F-002", r2.stderr)
         tr = os.path.join(root, "context", "interview-01.md")
         open(tr, "w", encoding="utf-8").write("Интервьюер: Как сверяете?\nРеспондент: Ёлки, вручную в Excel, каждую пятницу.\n")
@@ -3267,15 +3296,21 @@ def main():
         expect("число из непрочитанного источника отклонено",
                run([an, "--task", task, "--kind", "fact", "--key", "k3", "--what", "x", "--value", "1", "--unit", "шт", "--source", "F-004", "--fragment", "x"]).returncode == 2)
         run([an, "--task", task, "--kind", "fact", "--key", "growth", "--what", "рост рынка", "--value", "15", "--unit", "%",
-             "--base", "к 2023", "--period", "2024", "--source", "F-002", "--fragment", "рынок вырос на 12%", "--as-written", "12%"])
+             "--base", "к 2023", "--period", "2024", "--source", "F-002", "--fragment", "Годом раньше рост был 15%"])
         open(os.path.join(task, "src-num.md"), "w", encoding="utf-8").write("Рост 12% [N-001]. Половина 6% [N-003]. Неверно: 99% [N-001]. Фантом [N-077].\n")
         c1 = run([cn, task])
         expect("число рядом со ссылкой проверяется", "рядом с [N-001] нет числа" in c1.stdout and c1.stdout.count("рядом с") == 1, c1.stdout)
         expect("ссылка вне реестра чисел поймана", "[N-077] нет в реестре" in c1.stdout, c1.stdout)
         expect("разные условия — не противоречие", "growth" in c1.stdout and "разные условия" in c1.stdout and "настоящее противоречие" not in c1.stdout, c1.stdout)
         run([an, "--task", task, "--kind", "fact", "--key", "growth", "--what", "рост рынка", "--value", "9", "--unit", "%",
-             "--base", "к 2024", "--period", "2025", "--source", "F-001", "--fragment", "Рынок вырос на 12% за 2025 год", "--as-written", "12%"])
+             "--base", "к 2024", "--period", "2025", "--source", "F-002", "--fragment", "по другой оценке за 2025 год — 9%", "--as-written", "9%"])
         c2 = run([cn, task])
+        reg = os.path.join(task, "numbers.csv")
+        saved = open(reg, encoding="utf-8", newline="").read()
+        open(reg, "w", encoding="utf-8", newline="").write(saved.replace(",12,%,", ",20,%,", 1))
+        expect("check_numbers ловит в реестре значение, не связанное с фрагментом",
+               "[N-001] во фрагменте нет числа «20» целиком" in run([cn, task]).stdout)
+        open(reg, "w", encoding="utf-8", newline="").write(saved)
         expect("пересечение в value не мешает: настоящее противоречие поймано", "настоящее противоречие" in c2.stdout, c2.stdout)
         os.remove(os.path.join(task, "src-num.md"))
 
@@ -3518,6 +3553,7 @@ def main():
         log_sources_tests(root)
         polygon_tests(root)
         sensitivity_tests(root)
+        number_fragment_tests()
         path_tests(root)
         trace_tests()
         roles_tests()
