@@ -13,6 +13,8 @@
 Для подагентов (во входе хука есть agent_id) ещё два правила, по таблице ролей scripts/roles.py:
 - Bash — только скрипты системы (python3 scripts/…) и команды чтения; запись в файл перенаправлением, sed -i,
   find -delete/-exec, python3 -c запрещены; curl, trafilatura и команды из .polygon-local.json — только ролям с сетью;
+  curl и trafilatura — только перечисленные ключи и внешние адреса http(s); add_source.py --fetch — только ролям с
+  сетью, локальные файлы — из context/ и папки задачи из --task, без --outside и без подачи чужого файла на вход;
 - WebSearch и WebFetch — не для известных ролей без сети (agent_type из таблицы). Подагент общего типа
   (agent_type не из таблицы) сеть не теряет: роль хук не знает.
 
@@ -127,11 +129,195 @@ def web_allowed(agent_type):
     return not known_role(agent_type) or agent_type in _roles.WEB
 
 
-def bash_reason(cmd, agent_type, root=None):
+REDIRECT_OK = r"\d?>>?\s*/dev/null|2>&1|>&2"
+SEPARATORS = set("();<>|&")
+CURL_FLAGS = ("--silent", "--show-error", "--location", "--fail", "--head", "--include", "--compressed")
+CURL_VALUES = {"-A": "", "--user-agent": "", "-m": "", "--max-time": "", "--connect-timeout": "", "--max-redirs": "",
+               "--retry": "", "-H": "header", "--header": "header", "-o": "output", "--output": "output"}
+TRAFILATURA_FLAGS = ("--formatting", "--links", "--images", "--precision", "--recall", "--no-comments", "--no-tables",
+                     "--json", "--xml", "--markdown", "--csv", "--with-metadata", "--only-with-metadata")
+
+
+def segments(cmd):
+    """[(слова команды, разделитель после неё)] с учётом кавычек; None — команду разобрать нельзя."""
+    import re
+    import shlex
+    text = re.sub(REDIRECT_OK, " ", cmd.replace("\\\n", " ")).replace("\n", " ; ")
+    try:
+        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return None
+    out, words = [], []
+    for t in tokens:
+        if t and set(t) <= SEPARATORS:
+            out.append((words, t))
+            words = []
+        else:
+            words.append(t)
+    out.append((words, ""))
+    return out
+
+
+def inside(path, folder):
+    real, base = os.path.realpath(path), os.path.realpath(folder)
+    return real == base or real.startswith(base + os.sep)
+
+
+def local_arg(path, cwd):
+    return os.path.join(cwd, os.path.expanduser(path))
+
+
+def url_reason(url):
+    try:
+        import netguard
+    except Exception as e:
+        return "scripts/netguard.py не загрузился ({}) — адрес не проверить".format(e)
+    why = netguard.check_url(url, resolve=False)
+    return "адрес «{}»: {}".format(url[:80], why) if why else None
+
+
+def curl_reason(args, root, cwd):
+    """curl читает и пишет файлы многими ключами, поэтому разрешены только перечисленные."""
+    import re
+    i, urls = 0, 0
+    while i < len(args):
+        a, value_of = args[i], None
+        bundle = re.fullmatch(r"-[sSLfIiv]*([omAH])", a)
+        if a in CURL_VALUES:
+            value_of = a
+        elif bundle:
+            value_of = "-" + bundle.group(1)
+        elif a in CURL_FLAGS or re.fullmatch(r"-[sSLfIiv]+", a):
+            pass
+        elif a.startswith("-"):
+            return "ключ curl «{}» исполнителю не разрешён".format(a[:30])
+        else:
+            why = url_reason(a)
+            if why:
+                return why
+            urls += 1
+        if value_of:
+            if i + 1 >= len(args):
+                return "у ключа curl нет значения"
+            value, kind = args[i + 1], CURL_VALUES[value_of]
+            if value.startswith("@"):
+                return "curl: значение из файла (@) запрещено"
+            if kind == "output" and value != "/dev/null":
+                target = os.path.realpath(local_arg(value, cwd))
+                rel = os.path.relpath(target, os.path.realpath(os.path.join(root, "tasks"))).split(os.sep)
+                if rel[0] == ".." or len(rel) < 3 or rel[1] != "downloads":
+                    return "curl сохраняет файл только в tasks/<задача>/downloads/"
+            i += 1
+        i += 1
+    return None if urls else "в команде curl нет адреса"
+
+
+def trafilatura_reason(args):
+    """Страница — из stdin или по адресу; ключи, читающие и пишущие файлы, не разрешены."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-u", "--URL", "--output-format"):
+            if i + 1 >= len(args):
+                return "у ключа trafilatura нет значения"
+            why = None if a == "--output-format" else url_reason(args[i + 1])
+            if why:
+                return why
+            i += 1
+        elif a not in TRAFILATURA_FLAGS:
+            return "аргумент trafilatura «{}» исполнителю не разрешён".format(a[:30])
+        i += 1
+    return None
+
+
+def source_reason(args, agent_type, root, cwd):
+    """add_source.py от исполнителя: сеть — только ролям с сетью, файлы — из context/ и папки своей задачи."""
+    values, i = {}, 0
+    while i < len(args):
+        key, eq, value = args[i].partition("=")
+        if key.startswith("--"):
+            if any(c in key for c in "{}*?["):
+                return "ключ add_source.py записан шаблоном"
+            if key == "--fetch":
+                values[key] = True
+            else:
+                if not eq:
+                    value = args[i + 1] if i + 1 < len(args) else ""
+                    i += 1
+                values.setdefault(key, []).append(value)
+        i += 1
+    if "--outside" in values:
+        return "--outside — только по прямому указанию человека, исполнителю он запрещён"
+    if values.get("--fetch") and not web_allowed(agent_type):
+        return "у роли %s нет доступа к сети: --fetch ей запрещён" % agent_type
+    one = lambda key: values.get(key, [""])
+    task = local_arg(one("--task")[-1], cwd)
+    tasks = os.path.join(root, "tasks")
+    if not one("--task")[-1] or not inside(task, tasks) or os.path.realpath(task) == os.path.realpath(tasks):
+        return "--task исполнителя — папка задачи в tasks/ этого проекта"
+    paths = list(values.get("--file", []))
+    if one("--kind")[-1] != "web":
+        paths += values.get("--location", [])
+    for p in paths:
+        full = local_arg(p, cwd)
+        if p and not (inside(full, os.path.join(root, "context")) or inside(full, task)):
+            return "исполнитель берёт файлы только из context/ и папки своей задачи: «{}»".format(p[:80])
+    return None
+
+
+def io_reason(cmd, agent_type, root, cwd):
+    """Сеть и локальные файлы в команде исполнителя: add_source.py, curl, trafilatura."""
+    mentions = any(x in cmd.replace("'", "").replace('"', "").replace("\\", "")
+                   for x in ("add_source", "curl", "trafilatura"))
+    parsed = segments(cmd)
+    if parsed is None:
+        return "команду не разобрать (кавычки) — проверить сеть и файлы нельзя" if mentions else None
+    pipeline, before = [], ""  # команды, чей вывод идёт на вход следующей
+    for words, sep in parsed:
+        while words and "=" in words[0] and words[0].split("=")[0].isidentifier():
+            words = words[1:]
+        if words:
+            head, args = os.path.basename(words[0]), words[1:]
+            python = head in ("python3", "python")
+            rest = [w for w in args if w not in ("-I", "-u", "-B")] if python else args
+            source = python and rest and os.path.basename(rest[0]) == "add_source.py"
+            module = python and rest[:2] == ["-m", "trafilatura"]
+            if source or module or head in ("curl", "trafilatura"):
+                if any("$" in w for w in words):
+                    return "переменные в сетевой команде и в add_source.py запрещены: значение хук не видит"
+            why = None
+            if source:
+                why = source_reason(rest[1:], agent_type, root, cwd)
+                feeders = ("curl", "trafilatura", "echo") + tuple(_roles.web_commands(root))
+                if not why and any(h not in feeders for h in pipeline):
+                    why = "на вход add_source.py подаётся только вывод сетевой команды или echo"
+                if not why and (before == "<" or sep == "<"):
+                    why = "файл на вход add_source.py через «<» подавать нельзя: передай путь"
+            elif module:
+                why = trafilatura_reason(rest[2:])
+            elif head == "trafilatura" and web_allowed(agent_type):
+                why = trafilatura_reason(args)
+            elif head == "curl" and web_allowed(agent_type):
+                why = curl_reason(args, root, cwd)
+            if why:
+                return why
+            pipeline.append("trafilatura" if module else head)
+        if sep != "|":
+            pipeline = []
+        before = sep
+    return None
+
+
+def bash_reason(cmd, agent_type, root=None, cwd=None):
     """Причина запрета команды подагента или None."""
     import re
     if _roles is None:
         return "таблица ролей scripts/roles.py не загрузилась — права исполнителя не проверить"
+    why = io_reason(cmd, agent_type, root or os.getcwd(), cwd or root or os.getcwd())
+    if why:
+        return why
     # путь к скрипту системы в кавычках или с экранированным пробелом (папка проекта с пробелом в имени) — это тот же
     # скрипт scripts/…: каталог перед ним не проверяем (как и у пути без кавычек), форму самого скрипта — да
     cmd = re.sub(r"""["'][^"']*?(scripts/[\w/.-]+\.py)["']""", r"\1", cmd.replace("\\ ", "_"))
@@ -246,7 +432,7 @@ def main():
     if tool == "Bash":
         if not data.get("agent_id"):
             return 0
-        reason = bash_reason((data.get("tool_input") or {}).get("command", ""), agent_type, root)
+        reason = bash_reason((data.get("tool_input") or {}).get("command", ""), agent_type, root, data.get("cwd"))
         if reason:
             sys.stderr.write("Команда заблокирована: {}.\n".format(reason))
             return 2

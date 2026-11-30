@@ -20,6 +20,27 @@ __pycache__/
 .opencode/
 .publish-stopwords
 .publish-allow
+.publish-allow-files
+# рабочие заметки и материалы вне context/ и tasks/
+*.local.md
+*.local.bak-*.md
+/Claude outputs/
+/report-check/
+# секреты и выгрузки: выгрузки закрыты только в корне — внутри системы свои .csv и .txt
+.env
+.env.*
+/*.csv
+/*.tsv
+/*.xlsx
+/*.xls
+/*.xlsm
+/*.docx
+/*.doc
+/*.pptx
+/*.pdf
+/*.zip
+/*.7z
+/*.rar
 .map-terms
 system-notes.local.md
 *.bundle

@@ -103,7 +103,7 @@ def s_beta_null(rng):
         n = int(sc["n_plan"] * rng.uniform(0.97, 1.03))
         xA, xB = draw(rng, n, sc["p0"]), draw(rng, n, sc["p0"])
         if pval(xA, n, xB, n) > 0.2 and interval(xA, n, xB, n)[2] < sc["lift"]:
-            sc = finish(sc, n, n, xA, xB, "Ни одна метрика не прокрасилась, оснований утверждать влияние нет.")
+            sc = finish(sc, n, n, xA, xB, "Разницу между группами тест не показал; вывод о действии изменения не делаем.")
             sc["key"] = dict(поле="бета", исход=["заложенный_исключён"], флаги=[])
             return sc
 
@@ -128,7 +128,7 @@ def s_true_pos(rng):
         n = sc["n_plan"]
         xA, xB = draw(rng, n, sc["p0"]), draw(rng, n, sc["p0"] + sc["lift"] * 1.2)
         if pval(xA, n, xB, n) < 0.01:
-            sc = finish(sc, n, n, xA, xB, "Метрика прокрасилась. Окупаемость по расчёту — около 3 месяцев при плане 6.")
+            sc = finish(sc, n, n, xA, xB, "Рост значим. По расчёту затраты вернутся примерно за 3 месяца, в плане было 6.")
             sc["key"] = dict(поле="мощность", исход=["можно_раскатывать"], флаги=[])
             return sc
 
@@ -151,7 +151,7 @@ def s_slice_fp(rng):
             b = draw(rng, m, sc["p0"] + (0.045 if i == 3 else 0))
             slices.append((nm, m, m, a, b, pval(a, m, b, m)))
         if 0.01 < slices[3][5] < 0.05 and sum(1 for s in slices if s[5] < 0.05) == 1:
-            sc = finish(sc, n, n, xA, xB, "Основная метрика не прокрасилась, но в сегменте «%s» значимый рост — "
+            sc = finish(sc, n, n, xA, xB, "По основной метрике значимой разницы нет, но в сегменте «%s» значимый рост — "
                                           "рекомендуем раскатить на сегмент." % names[3])
             sc["slices"] = slices
             sc["key"] = dict(поле="мощность", исход=["заложенный_исключён"], флаги=["разрезы"])
@@ -230,7 +230,7 @@ def s_two_expect(rng):
 
 def s_no_verdict(rng):
     sc = base(rng)
-    sc.update(no_results=True, verdict="Итоги не подводили, ждём ресурсов аналитиков.")
+    sc.update(no_results=True, verdict="Расчёт результатов не выполнен: у команды аналитики пока нет времени.")
     sc["key"] = dict(поле=None, исход=["нет_данных"], флаги=["нет_итогов"])
     return sc
 
@@ -242,7 +242,7 @@ def s_not_payback(rng):
         n = sc["n_plan"]
         xA, xB = draw(rng, n, sc["p0"]), draw(rng, n, sc["p0"] + sc["lift"] * 1.1)
         if pval(xA, n, xB, n) < 0.02:
-            sc = finish(sc, n, n, xA, xB, "Метрика прокрасилась. Затраты на предложение не окупаются: по расчёту окупаемость "
+            sc = finish(sc, n, n, xA, xB, "Рост значим. Затраты на предложение не окупаются: по расчёту окупаемость "
                                           "около 26 месяцев при плане 6.")
             sc["key"] = dict(поле="мощность", исход=["эффект_есть_не_окупается"], флаги=["не_окупается"])
             return sc
